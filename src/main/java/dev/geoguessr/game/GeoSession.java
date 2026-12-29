@@ -3,7 +3,11 @@ package dev.geoguessr.game;
 import dev.geoguessr.GeoguessrMod;
 import dev.geoguessr.client.screen.FinalResultScreen;
 import dev.geoguessr.client.screen.GuessMapScreen;
+import dev.geoguessr.client.screen.LoadingScreen;
+import dev.geoguessr.client.screen.MainMenuScreen;
 import dev.geoguessr.client.screen.RoundResultScreen;
+import dev.geoguessr.client.ui.ScreenFade;
+import dev.geoguessr.client.ui.Theme;
 import dev.geoguessr.core.Scoring;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -40,13 +44,21 @@ public final class GeoSession {
     private static final String TEST_AUTO_PLAY = "geoguessr.test.autoPlay";
     private static final String TEST_HOLD_MAP = "geoguessr.test.holdMap";
     private static final String TEST_HOLD_RESULT = "geoguessr.test.holdResult";
+    private static final String TEST_HOLD_FINAL = "geoguessr.test.holdFinal";
     private static final String TEST_ROUND_SECONDS = "geoguessr.test.roundSeconds";
 
     private static LocationPackSource source;
     private static PackManifest manifest;
     private static int roundIndex;
     private static final int[] roundScores = new int[Scoring.ROUNDS];
+    private static final GeoGameServer.GuessResult[] roundGuesses = new GeoGameServer.GuessResult[Scoring.ROUNDS];
     private static Path currentSessionDir;
+    private static boolean awaitingRoundStart;
+    private static int roundReadyTicks;
+    private static int lastWarnSecond = -1;
+    private static int bestScoreCache = -1;
+    private static LoadingScreen loadingScreen;
+    private static long suppressVanillaScreensUntilNanos;
     private static boolean resultOpened;
     private static boolean loading;
     private static boolean initializedOnClient;
@@ -67,27 +79,102 @@ public final class GeoSession {
         return FabricLoader.getInstance().getGameDir().resolve(TEMP_ROOT_NAME).toAbsolutePath().normalize();
     }
 
-    /** Called from the title-screen button. */
+    /** Called from the main-menu Play button. */
     public static void startNewGame() {
         if (loading || currentSessionDir != null) {
             return;
         }
+        launchNewGame();
+    }
+
+    private static void launchNewGame() {
         try {
             source = new BundledPackSource();
             manifest = source.manifest();
             roundIndex = 0;
             java.util.Arrays.fill(roundScores, -1);
+            java.util.Arrays.fill(roundGuesses, null);
             openRound();
         } catch (Exception e) {
             loading = false;
+            awaitingRoundStart = false;
             GeoguessrMod.LOGGER.error("Could not start GeoGuessr game", e);
-            Minecraft.getInstance().setScreen(new TitleScreen());
+            Minecraft.getInstance().setScreen(new MainMenuScreen());
         }
+    }
+
+    /** Final-result "Play Again": close the old temp world, then start again at round 1. */
+    public static void playAgain() {
+        if (currentSessionDir == null && !awaitingRoundStart) {
+            launchNewGame();
+            return;
+        }
+        closeWorldAnd(GeoSession::launchNewGame);
+    }
+
+    /** Loads the bundled pack for menus without starting a game. */
+    public static void ensurePackLoaded() {
+        if (source != null && manifest != null) {
+            return;
+        }
+        try {
+            source = new BundledPackSource();
+            manifest = source.manifest();
+        } catch (Exception e) {
+            GeoguessrMod.LOGGER.error("Could not load bundled location pack", e);
+        }
+    }
+
+    private static Path bestScoreFile() {
+        return FabricLoader.getInstance().getGameDir().resolve("config").resolve("geoguessr-best.txt");
+    }
+
+    public static int bestScore() {
+        if (bestScoreCache >= 0) {
+            return bestScoreCache;
+        }
+        bestScoreCache = 0;
+        try {
+            Path file = bestScoreFile();
+            if (Files.isRegularFile(file)) {
+                String text = Files.readString(file).trim();
+                bestScoreCache = Math.max(0, Integer.parseInt(text));
+            }
+        } catch (Exception e) {
+            GeoguessrMod.LOGGER.warn("Could not read best score", e);
+        }
+        return bestScoreCache;
+    }
+
+    private static void recordBestScore(int total) {
+        int best = bestScore();
+        if (total <= best) {
+            return;
+        }
+        bestScoreCache = total;
+        try {
+            Path file = bestScoreFile();
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, Integer.toString(total));
+        } catch (Exception e) {
+            GeoguessrMod.LOGGER.warn("Could not save best score", e);
+        }
+    }
+
+    public static int totalScore() {
+        int total = 0;
+        for (int i = 0; i < roundCount(); i++) {
+            total += Math.max(0, roundScores[i]);
+        }
+        return total;
     }
 
     private static void openRound() throws IOException {
         Minecraft mc = Minecraft.getInstance();
         loading = true;
+        awaitingRoundStart = true;
+        roundReadyTicks = 0;
+        lastWarnSecond = -1;
         resultOpened = false;
         clampTestDone = false;
         testTicks = 0;
@@ -120,8 +207,8 @@ public final class GeoSession {
         LevelStorageSource levelSource = LevelStorageSource.createDefault(sessionDir);
         WorldOpenFlows flows = new WorldOpenFlows(mc, levelSource);
         try {
-            mc.setScreenAndShow(new net.minecraft.client.gui.screens.GenericMessageScreen(
-                    net.minecraft.network.chat.Component.translatable("selectWorld.resource_load")));
+            loadingScreen = new LoadingScreen(roundIndex, roundCount());
+            mc.setScreenAndShow(loadingScreen);
             LevelStorageSource.LevelStorageAccess access = levelSource.createAccess("world");
             try {
                 net.minecraft.server.packs.repository.PackRepository packs =
@@ -142,8 +229,9 @@ public final class GeoSession {
                     deleteRecursively(sessionDir);
                 }
                 loading = false;
+                awaitingRoundStart = false;
                 GeoguessrMod.LOGGER.error("Failed to open temp world for {}", location.id(), e);
-                mc.setScreen(new TitleScreen());
+                mc.setScreen(new MainMenuScreen());
                 return;
             }
         } finally {
@@ -198,9 +286,21 @@ public final class GeoSession {
             }
         }
         GeoGameServer state = currentState(mc);
+        if (awaitingRoundStart) {
+            handleRoundLoading(mc, state);
+            return;
+        }
         if (state == null) {
             return;
         }
+        // Joining a world can set a late vanilla loading/pause screen just after we hide
+        // our loading screen; clear such stray screens briefly so the round clock runs.
+        if (System.nanoTime() < suppressVanillaScreensUntilNanos && mc.screen != null && !isOurScreen(mc.screen)) {
+            GeoguessrMod.LOGGER.info("Clearing late vanilla screen {} after round start",
+                    mc.screen.getClass().getSimpleName());
+            mc.setScreen(null);
+        }
+        updateTimerWarning(state);
         if (System.getProperty(TEST_CLAMP) != null && state.phase() == GeoGameServer.Phase.PLAYING && !clampTestDone) {
             testTicks++;
             if (testTicks == 25) {
@@ -228,6 +328,73 @@ public final class GeoSession {
         }
         if (System.getProperty(TEST_AUTO_PLAY) != null) {
             runAutoAdvance(mc);
+        }
+    }
+
+    /** Keeps our loading screen up until the client has received and rendered chunks around the drop. */
+    private static void handleRoundLoading(Minecraft mc, GeoGameServer state) {
+        if (currentSessionDir == null) {
+            awaitingRoundStart = false;
+            loading = false;
+            loadingScreen = null;
+            return;
+        }
+        if (loadingScreen != null && mc.screen != loadingScreen) {
+            mc.setScreen(loadingScreen);
+        }
+        if (state == null || mc.player == null || mc.level == null || !clientChunksReady(mc)) {
+            roundReadyTicks = 0;
+            return;
+        }
+        roundReadyTicks++;
+        if (roundReadyTicks >= 4) {
+            awaitingRoundStart = false;
+            loading = false;
+            roundReadyTicks = 0;
+            loadingScreen = null;
+            state.markClientReady();
+            ScreenFade.clear();
+            mc.setScreen(null);
+            ScreenFade.begin();
+            suppressVanillaScreensUntilNanos = System.nanoTime() + 1_500_000_000L;
+            GeoguessrMod.LOGGER.info("Client chunks rendered for round {}; hiding loading screen", roundIndex + 1);
+        }
+    }
+
+    private static boolean isOurScreen(net.minecraft.client.gui.screens.Screen screen) {
+        return screen instanceof GuessMapScreen || screen instanceof RoundResultScreen || screen instanceof FinalResultScreen
+                || screen instanceof LoadingScreen || screen instanceof MainMenuScreen;
+    }
+
+    private static boolean clientChunksReady(Minecraft mc) {
+        if (mc.player == null || mc.level == null) {
+            return false;
+        }
+        var pos = mc.player.chunkPosition();
+        var source = mc.level.getChunkSource();
+        var full = net.minecraft.world.level.chunk.status.ChunkStatus.FULL;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (source.getChunk(pos.x + dx, pos.z + dz, full, false) == null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static void updateTimerWarning(GeoGameServer state) {
+        if (state.phase() != GeoGameServer.Phase.PLAYING) {
+            return;
+        }
+        if (state.ticksRemaining() > 200) {
+            lastWarnSecond = -1;
+            return;
+        }
+        int seconds = state.secondsRemaining();
+        if (seconds > 0 && seconds != lastWarnSecond) {
+            lastWarnSecond = seconds;
+            Theme.playWarning();
         }
     }
 
@@ -285,6 +452,9 @@ public final class GeoSession {
         }
         if (System.getProperty(TEST_HOLD_RESULT) != null && mc.screen instanceof RoundResultScreen) {
             return; // visual-test mode: keep the round result on screen
+        }
+        if (System.getProperty(TEST_HOLD_FINAL) != null && mc.screen instanceof FinalResultScreen) {
+            return; // visual-test mode: keep the final result on screen
         }
         net.minecraft.client.gui.screens.Screen screen = mc.screen;
         if (screen != autoScreen) {
@@ -368,6 +538,7 @@ public final class GeoSession {
         }
         resultOpened = true;
         GeoGameServer.GuessResult guess = state.guess();
+        roundGuesses[roundIndex] = guess;
         roundScores[roundIndex] = guess == null ? 0 : guess.score();
         GeoguessrMod.LOGGER.info("FLOW opening round result screen for round {}: guess={} score={}",
                 roundIndex + 1, guess == null ? "none" : "(" + String.format("%.1f", guess.x()) + "," + String.format("%.1f", guess.z()) + ")",
@@ -390,17 +561,21 @@ public final class GeoSession {
                     openRound();
                 } catch (Exception e) {
                     loading = false;
+                    awaitingRoundStart = false;
                     GeoguessrMod.LOGGER.error("Could not open next round", e);
-                    mc.setScreen(new TitleScreen());
+                    mc.setScreen(new MainMenuScreen());
                 }
             });
         } else {
+            int total = totalScore();
+            recordBestScore(total);
+            GeoguessrMod.LOGGER.info("FLOW opening final result screen: total={} best={}", total, bestScore());
             mc.setScreen(new FinalResultScreen());
         }
     }
 
     public static void leaveToTitle() {
-        closeWorldAnd(() -> Minecraft.getInstance().setScreen(new TitleScreen()));
+        closeWorldAnd(() -> Minecraft.getInstance().setScreen(new MainMenuScreen()));
     }
 
     private static void closeWorldAnd(Runnable next) {
@@ -463,5 +638,6 @@ public final class GeoSession {
     public static int roundIndex() { return roundIndex; }
     public static int roundCount() { return manifest == null ? 0 : Math.min(Scoring.ROUNDS, manifest.locations().size()); }
     public static int[] roundScores() { return roundScores; }
+    public static GeoGameServer.GuessResult[] roundGuesses() { return roundGuesses; }
     public static boolean isLoading() { return loading; }
 }

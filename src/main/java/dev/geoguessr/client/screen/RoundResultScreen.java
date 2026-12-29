@@ -4,6 +4,7 @@ import dev.geoguessr.client.MapTexture;
 import dev.geoguessr.client.ui.MapMarkers;
 import dev.geoguessr.client.ui.MapWidget;
 import dev.geoguessr.client.ui.PillButton;
+import dev.geoguessr.client.ui.ScreenFade;
 import dev.geoguessr.client.ui.Theme;
 import dev.geoguessr.client.ui.UiProgressBar;
 import dev.geoguessr.game.GeoGameServer;
@@ -73,6 +74,7 @@ public final class RoundResultScreen extends Screen {
         boolean last = roundIndex + 1 >= GeoSession.roundCount();
         this.actionButton = new PillButton(last ? "FINAL RESULTS" : "NEXT ROUND", true, GeoSession::continueAfterResult);
         MapTexture.ensureLoaded();
+        ScreenFade.begin();
     }
 
     private boolean hasGuess() {
@@ -286,6 +288,7 @@ public final class RoundResultScreen extends Screen {
 
         double barProgress = (targetScore / 5000.0) * countP;
         UiProgressBar.render(graphics, innerX, barY, innerW, barH, barProgress, Theme.SUCCESS, Theme.ACCENT);
+        ScreenFade.render(graphics, w, h);
     }
 
     private void drawTag(GuiGraphics g, String text, int x, int y, boolean centered, int textColor) {

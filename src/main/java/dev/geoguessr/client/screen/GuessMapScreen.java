@@ -1,147 +1,78 @@
 package dev.geoguessr.client.screen;
 
+import dev.geoguessr.client.GeoHud;
 import dev.geoguessr.client.MapTexture;
+import dev.geoguessr.client.ui.MapMarkers;
+import dev.geoguessr.client.ui.MapWidget;
+import dev.geoguessr.client.ui.PillButton;
+import dev.geoguessr.client.ui.Theme;
 import dev.geoguessr.game.GeoGameServer;
 import dev.geoguessr.game.GeoSession;
 import dev.geoguessr.game.PackManifest;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
 //? if >=26.1 {
 /*import net.minecraft.client.gui.GuiGraphicsExtractor;
 *///?} else {
 import net.minecraft.client.gui.GuiGraphics;
 //?}
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-//? if >=26.4 {
-/*import net.minecraft.client.gui.GuiPipeline;
-*///?} else {
-import net.minecraft.client.renderer.RenderPipelines;
-//?}
-import net.minecraft.network.chat.Component;
 
-//~ if >=26.1 <26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick)' as geo_render
-//~ if >=26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics)' as geo_render264
-//~ if >=26.1 <26.4 'super.render(graphics, mouseX, mouseY, partialTick)' -> 'super.extractRenderState(graphics, mouseX, mouseY, partialTick)' as geo_super
-//~ if >=26.4 'super.render(graphics, mouseX, mouseY, partialTick)' -> 'super.extractRenderState(graphics)' as geo_super264
-//~ if >=26.1 'drawMarker(GuiGraphics' -> 'drawMarker(GuiGraphicsExtractor' as geo_marker
+//~ if >=26.1 'GuiGraphics g' -> 'GuiGraphicsExtractor g' as geo_g
 //~ if >=26.1 'drawString(' -> 'text(' as geo_text
 //~ if >=26.1 'drawCenteredString(' -> 'centeredText(' as geo_ctext
+//~ if >=26.1 <26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick)' as geo_render
+//~ if >=26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics)' as geo_render264
 
 /**
- * Full-screen guess map: scroll to zoom, drag to pan, click to place a pin and
- * confirm. The integrated server keeps ticking while this screen is open, so
- * the timer is real: at 0 the placed pin is submitted automatically (or the
- * round scores 0 when no pin was placed).
+ * Full-screen guess map. It expands smoothly out of the HUD minimap, supports
+ * cursor-centered zoom, drag panning, click-to-place pin, a big GUESS pill
+ * (greyed until a pin exists), and Space/Enter to confirm. The server timer
+ * keeps running while this screen is open and auto-submits a placed pin.
  */
 public final class GuessMapScreen extends Screen {
-    private static final double MIN_ZOOM = 1.0;
-    private static final double MAX_ZOOM = 8.0;
-    // GLFW key codes (stable across Minecraft versions; avoids a direct LWJGL import on 26.4+).
+    private static final double EXPAND_SECONDS = 0.26;
     private static final int MOUSE_LEFT = 0;
+    private static final int KEY_SPACE = 32;
     private static final int KEY_ENTER = 257;
     private static final int KEY_KP_ENTER = 335;
+    private static final int KEY_ESCAPE = 256;
     private static final int KEY_M = 77;
-    private static final int KEY_LEFT = 263;
-    private static final int KEY_RIGHT = 262;
-    private static final int KEY_UP = 265;
-    private static final int KEY_DOWN = 264;
-    private static final int KEY_A = 65;
-    private static final int KEY_D = 68;
-    private static final int KEY_W = 87;
-    private static final int KEY_S = 83;
 
     private final PackManifest.MapInfo map;
-    private double centerX;
-    private double centerZ;
-    private double zoom = 1.0;
+    private final MapWidget mapWidget;
+    private final PillButton guessButton;
+    private final long openNanos;
+
+    private boolean expanded;
+    private boolean finished;
     private Double pinX;
     private Double pinZ;
-    private int viewX;
-    private int viewY;
-    private int viewSize;
-    private Button confirmButton;
     private boolean dragging;
     private boolean dragMoved;
-    private double dragLastX;
-    private double dragLastY;
     private double dragStartX;
     private double dragStartY;
-    private boolean finished;
+    private double dragLastX;
+    private double dragLastY;
 
     public GuessMapScreen() {
         super(Component.literal("Place your guess"));
         this.map = GeoSession.manifest().map();
-        this.centerX = (map.x1() + map.x2()) / 2.0;
-        this.centerZ = (map.z1() + map.z2()) / 2.0;
+        this.mapWidget = new MapWidget(map);
+        this.mapWidget.setZoomLimits(1.0, 8.0);
+        this.mapWidget.resetView(1.0);
+        this.guessButton = new PillButton("GUESS", true, this::confirmGuess);
+        this.guessButton.setEnabled(false);
+        this.openNanos = System.nanoTime();
         MapTexture.ensureLoaded();
     }
 
-    @Override
-    protected void init() {
-        // Two header lines (title + timer), then the map, confirm button and two footer lines.
-        this.viewSize = Math.max(100, Math.min(this.width - 24, this.height - 94));
-        this.viewX = (this.width - viewSize) / 2;
-        this.viewY = 32;
-        this.confirmButton = Button.builder(Component.literal("Confirm guess"), button -> confirmGuess())
-                .bounds(this.width / 2 - 100, viewY + viewSize + 6, 200, 20).build();
-        this.confirmButton.active = pinX != null && !finished;
-        addRenderableWidget(confirmButton);
-        clampCenter();
-    }
-
-    private double pixelsPerBlock() {
-        return (viewSize / (double) map.widthBlocks()) * zoom;
-    }
-
-    private double viewCenterX() { return viewX + viewSize / 2.0; }
-    private double viewCenterY() { return viewY + viewSize / 2.0; }
-
-    private double worldToScreenX(double worldX) {
-        return viewCenterX() + (worldX - centerX) * pixelsPerBlock();
-    }
-
-    private double worldToScreenY(double worldZ) {
-        return viewCenterY() + (worldZ - centerZ) * pixelsPerBlock();
-    }
-
-    private double screenToWorldX(double screenX) {
-        return centerX + (screenX - viewCenterX()) / pixelsPerBlock();
-    }
-
-    private double screenToWorldZ(double screenY) {
-        return centerZ + (screenY - viewCenterY()) / pixelsPerBlock();
-    }
-
-    private boolean insideViewport(double x, double y) {
-        return x >= viewX && x < viewX + viewSize && y >= viewY && y < viewY + viewSize;
-    }
-
-    private void clampCenter() {
-        double halfW = viewSize / (2.0 * pixelsPerBlock());
-        double halfH = viewSize / (2.0 * pixelsPerBlock());
-        double mapCenterX = (map.x1() + map.x2()) / 2.0;
-        double mapCenterZ = (map.z1() + map.z2()) / 2.0;
-        double mapHalfW = map.widthBlocks() / 2.0;
-        double mapHalfD = map.depthBlocks() / 2.0;
-        if (halfW >= mapHalfW) {
-            centerX = mapCenterX;
-        } else {
-            centerX = Math.max(map.x1() + halfW, Math.min(map.x2() - halfW, centerX));
-        }
-        if (halfH >= mapHalfD) {
-            centerZ = mapCenterZ;
-        } else {
-            centerZ = Math.max(map.z1() + halfH, Math.min(map.z2() - halfH, centerZ));
-        }
-    }
-
-    private void panByPixels(double dx, double dy) {
-        double ppb = pixelsPerBlock();
-        centerX -= dx / ppb;
-        centerZ -= dy / ppb;
-        clampCenter();
+    private void placePin(double worldX, double worldZ) {
+        pinX = Theme.clamp(worldX, map.x1(), map.x2());
+        pinZ = Theme.clamp(worldZ, map.z1(), map.z2());
+        Theme.playPin();
     }
 
     private void confirmGuess() {
@@ -154,30 +85,6 @@ public final class GuessMapScreen extends Screen {
         GeoSession.submitGuessAndShowResult(pinX, pinZ, timeUp);
     }
 
-    /** Automated-test hook: set a pin exactly as a map click would, without confirming. */
-    public void selftestPlacePin(double worldX, double worldZ) {
-        pinX = Math.max(map.x1(), Math.min(map.x2(), worldX));
-        pinZ = Math.max(map.z1(), Math.min(map.z2(), worldZ));
-        if (confirmButton != null) {
-            confirmButton.active = true;
-        }
-    }
-
-    /** Automated-test hook: same action as pressing Enter / clicking "Confirm guess". */
-    public void selftestConfirm() {
-        confirmGuess();
-    }
-
-    public double zoom() { return zoom; }
-    public double centerX() { return centerX; }
-    public double centerZ() { return centerZ; }
-
-    /** Automated-test hook: exercise zoom/pan math without OS mouse input. */
-    public void selftestZoomAndPan(double scroll, double panX, double panY) {
-        mouseScrolled(viewCenterX(), viewCenterY(), 0.0, scroll);
-        panByPixels(panX, panY);
-    }
-
     /** Called by GeoSession when the server timer hits 0 while this screen is open. */
     public void handleTimeUp() {
         if (finished) {
@@ -187,16 +94,165 @@ public final class GuessMapScreen extends Screen {
         GeoSession.submitGuessAndShowResult(pinX, pinZ, true);
     }
 
+    // ---- automated-test hooks (same code paths as clicks / keys) ----
+
+    public void selftestPlacePin(double worldX, double worldZ) {
+        placePin(worldX, worldZ);
+    }
+
+    public void selftestConfirm() {
+        confirmGuess();
+    }
+
+    public void selftestZoomAndPan(double scroll, double panX, double panY) {
+        if (!expanded) {
+            return;
+        }
+        mapWidget.zoomAt(mapWidget.x() + mapWidget.width() / 2.0, mapWidget.y() + mapWidget.height() / 2.0, scroll);
+        mapWidget.panByPixels(panX, panY);
+    }
+
+    public double zoom() { return mapWidget.zoom(); }
+    public double centerX() { return mapWidget.centerX(); }
+    public double centerZ() { return mapWidget.centerZ(); }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        int w = this.width;
+        int h = this.height;
+        boolean compact = Theme.isCompact(w, h);
+        double elapsed = (System.nanoTime() - openNanos) / 1_000_000_000.0;
+        double p = Theme.easeOutCubic(Theme.phase(elapsed, 0.0, EXPAND_SECONDS));
+        boolean nowExpanded = p >= 1.0;
+
+        int margin = compact ? 8 : 16;
+        int cardX = margin;
+        int cardY = margin;
+        int cardW = w - margin * 2;
+        int cardH = h - margin * 2;
+        int pad = compact ? 8 : 12;
+        int innerX = cardX + pad;
+        int innerY = cardY + pad;
+        int innerW = cardW - pad * 2;
+        int innerH = cardH - pad * 2;
+        int headerH = compact ? 18 : 24;
+        int headerGap = compact ? 6 : 10;
+        int contentY = innerY + headerH + headerGap;
+        int contentH = Math.max(60, innerH - headerH - headerGap);
+        int sideGap = compact ? 8 : 12;
+        int mapSize = Math.max(84, Math.min((int) Math.round((innerW - sideGap) * (compact ? 0.56 : 0.60)), contentH));
+        int mapX = innerX;
+        int mapY = contentY;
+        int sideX = mapX + mapSize + sideGap;
+        int sideY = contentY;
+        int sideW = Math.max(80, innerX + innerW - sideX);
+        int sideH = contentH;
+
+        // ---- background + panel fade in as the minimap grows ----
+        boolean animating = !expanded;
+        if (animating) {
+            double bgAlpha = 0.25 + 0.75 * p;
+            graphics.fillGradient(0, 0, w, h, Theme.withAlpha(Theme.BG_TOP, bgAlpha), Theme.withAlpha(Theme.BG_BOTTOM, bgAlpha));
+            int[] start = GeoHud.minimapRect(w, h);
+            int ix = (int) Math.round(start[0] + (mapX - start[0]) * p);
+            int iy = (int) Math.round(start[1] + (mapY - start[1]) * p);
+            int isize = (int) Math.round(start[2] + (mapSize - start[2]) * p);
+            mapWidget.layout(ix, iy, isize, isize);
+            mapWidget.resetView(1.0);
+            mapWidget.begin(graphics);
+            mapWidget.end(graphics);
+            if (!nowExpanded) {
+                return;
+            }
+            // Expansion just completed this frame: fall through to draw the full screen.
+            expanded = true;
+            mapWidget.layout(mapX, mapY, mapSize, mapSize);
+            mapWidget.resetView(1.0);
+        } else {
+            Theme.background(graphics, w, h);
+            mapWidget.layout(mapX, mapY, mapSize, mapSize);
+        }
+        Theme.panel(graphics, cardX, cardY, cardW, cardH, 14);
+
+        // ---- header ----
+        int headerTextY = innerY + (headerH - 9) / 2 + 1;
+        Theme.roundedRect(graphics, innerX, innerY + (headerH - 11) / 2, 4, 11, 2, Theme.ACCENT);
+        graphics.drawString(font, "PLACE YOUR GUESS", innerX + 10, headerTextY, Theme.TEXT, true);
+
+        GeoGameServer state = GeoSession.currentState(Minecraft.getInstance());
+        String roundText = "ROUND " + (GeoSession.roundIndex() + 1) + " / " + GeoSession.roundCount();
+        int seconds = state == null ? 0 : state.secondsRemaining();
+        boolean urgent = state != null && state.ticksRemaining() <= 200;
+        double pulse = 0.5 + 0.5 * Math.sin((System.nanoTime() / 1_000_000_000.0) * Math.PI * 2.0 * 2.2);
+        String timeText = state == null ? "-" : String.format("%d:%02d", seconds / 60, seconds % 60);
+        int timerW = compact ? 52 : 60;
+        int timerH = headerH - 2;
+        int timerX = innerX + innerW - timerW;
+        int timerY = innerY;
+        int timerColor = urgent ? Theme.lerpColor(0xFFFF7C88, 0xFFFFFFFF, 0.25 + 0.55 * pulse) : 0xFFFFFFFF;
+        int timerBg = urgent ? Theme.lerpColor(0xFF3B0D1A, 0xFF7A1526, pulse) : 0xB3101730;
+        int timerBorder = urgent ? Theme.withAlpha(0xFFFF9AA3, 0.55 + 0.40 * pulse) : Theme.withAlpha(0xFFFFFFFF, 0.22);
+        Theme.roundedRect(graphics, timerX, timerY, timerW, timerH, timerH / 2, timerBg);
+        Theme.roundedOutline(graphics, timerX, timerY, timerW, timerH, timerH / 2, timerBorder);
+        graphics.drawCenteredString(font, timeText, timerX + timerW / 2, timerY + (timerH - 9) / 2 + 1, timerColor);
+        graphics.drawString(font, roundText, timerX - 8 - font.width(roundText), headerTextY, Theme.MUTED, true);
+
+        // ---- map + pin ----
+        mapWidget.begin(graphics);
+        if (pinX != null && pinZ != null) {
+            double markerScale = Theme.clamp(Math.min(mapSize, mapSize) / 200.0, 0.8, 1.15);
+            MapMarkers.drawPin(graphics, mapWidget.worldToScreenX(pinX), mapWidget.worldToScreenY(pinZ),
+                    markerScale, 1.0, Theme.GUESS);
+        }
+        mapWidget.end(graphics);
+
+        // ---- sidebar: how-to, pin status, zoom, big GUESS pill ----
+        Theme.roundedRect(graphics, sideX, sideY, sideW, sideH, 10, 0x99101730);
+        Theme.roundedOutline(graphics, sideX, sideY, sideW, sideH, 10, Theme.withAlpha(0xFFFFFFFF, 0.14));
+        int tx = sideX + 10;
+        int ty = sideY + (compact ? 8 : 10);
+        graphics.drawString(font, "HOW TO GUESS", tx, ty, Theme.ACCENT, true);
+        ty += compact ? 14 : 16;
+        String[][] help = {
+                {"Scroll", "Zoom toward cursor"},
+                {"Drag", "Pan the map"},
+                {"Click", "Place your pin"},
+                {"Space", "Confirm your guess"}
+        };
+        int keyCol = 0;
+        for (String[] row : help) {
+            keyCol = Math.max(keyCol, font.width(row[0]));
+        }
+        keyCol += 8;
+        for (String[] row : help) {
+            graphics.drawString(font, row[0], tx, ty, Theme.ACCENT, false);
+            graphics.drawString(font, row[1], tx + keyCol, ty, Theme.MUTED, false);
+            ty += 12;
+        }
+        ty += compact ? 4 : 6;
+        int boxW = Math.max(40, sideW - 20);
+        Theme.roundedRect(graphics, tx, ty, boxW, 22, 8, 0x80070A18);
+        Theme.roundedOutline(graphics, tx, ty, boxW, 22, 8, Theme.withAlpha(0xFFFFFFFF, 0.12));
+        graphics.drawString(font, "PIN", tx + 6, ty + 7, Theme.ACCENT, true);
+        String pinText = pinX == null ? "Not placed" : String.format("%.0f, %.0f", pinX, pinZ);
+        graphics.drawString(font, pinText, tx + 6 + font.width("PIN") + 6, ty + 7,
+                pinX == null ? Theme.MUTED : Theme.TEXT, true);
+        ty += 26;
+        String zoomText = String.format("Zoom %.1fx", mapWidget.zoom());
+        graphics.drawString(font, zoomText, tx + 2, ty, Theme.DIM, false);
+
+        int buttonH = compact ? 30 : 38;
+        int buttonW = Math.max(60, sideW - 20);
+        int buttonX = sideX + 10;
+        int buttonY = sideY + sideH - 10 - buttonH;
+        guessButton.bounds(buttonX, buttonY, buttonW, buttonH);
+        guessButton.setEnabled(pinX != null && !finished);
+        guessButton.render(graphics, font, Theme.mouseX(), Theme.mouseY());
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (insideViewport(mouseX, mouseY) && scrollY != 0.0) {
-            double worldX = screenToWorldX(mouseX);
-            double worldZ = screenToWorldZ(mouseY);
-            zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * Math.pow(1.25, scrollY)));
-            double ppb = pixelsPerBlock();
-            centerX = worldX - (mouseX - viewCenterX()) / ppb;
-            centerZ = worldZ - (mouseY - viewCenterY()) / ppb;
-            clampCenter();
+        if (expanded && !finished && mapWidget.zoomAt(mouseX, mouseY, scrollY)) {
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -204,29 +260,32 @@ public final class GuessMapScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (super.mouseClicked(event, doubleClick)) {
+        if (!expanded || finished) {
             return true;
         }
-        if (event.button() == MOUSE_LEFT && insideViewport(event.x(), event.y())) {
+        if (guessButton.click(event.x(), event.y())) {
+            return true;
+        }
+        if (event.button() == MOUSE_LEFT && mapWidget.inside(event.x(), event.y())) {
             dragging = true;
             dragMoved = false;
-            dragLastX = event.x();
-            dragLastY = event.y();
             dragStartX = event.x();
             dragStartY = event.y();
+            dragLastX = event.x();
+            dragLastY = event.y();
             return true;
         }
-        return false;
+        return super.mouseClicked(event, doubleClick);
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (dragging && event.button() == MOUSE_LEFT) {
+        if (dragging && event.button() == MOUSE_LEFT && expanded) {
             if (!dragMoved && Math.hypot(event.x() - dragStartX, event.y() - dragStartY) > 3.0) {
                 dragMoved = true;
             }
             if (dragMoved) {
-                panByPixels(event.x() - dragLastX, event.y() - dragLastY);
+                mapWidget.panByPixels(event.x() - dragLastX, event.y() - dragLastY);
             }
             dragLastX = event.x();
             dragLastY = event.y();
@@ -239,12 +298,10 @@ public final class GuessMapScreen extends Screen {
     public boolean mouseReleased(MouseButtonEvent event) {
         if (dragging && event.button() == MOUSE_LEFT) {
             dragging = false;
-            if (!dragMoved && insideViewport(event.x(), event.y())) {
-                pinX = Math.max(map.x1(), Math.min(map.x2(), screenToWorldX(event.x())));
-                pinZ = Math.max(map.z1(), Math.min(map.z2(), screenToWorldZ(event.y())));
-                if (confirmButton != null) {
-                    confirmButton.active = !finished;
-                }
+            if (!dragMoved && expanded && !finished && mapWidget.inside(event.x(), event.y())) {
+                double worldX = Theme.clamp(mapWidget.screenToWorldX(event.x()), map.x1(), map.x2());
+                double worldZ = Theme.clamp(mapWidget.screenToWorldZ(event.y()), map.z1(), map.z2());
+                placePin(worldX, worldZ);
             }
             return true;
         }
@@ -254,90 +311,24 @@ public final class GuessMapScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
-        if (key == KEY_ENTER || key == KEY_KP_ENTER) {
-            confirmGuess();
+        if (key == KEY_M || key == KEY_ESCAPE) {
+            if (!finished) {
+                onClose();
+            }
             return true;
         }
-        if (key == KEY_M) {
-            onClose();
-            return true;
-        }
-        double step = 40.0;
-        if (key == KEY_LEFT || key == KEY_A) {
-            panByPixels(step, 0);
-            return true;
-        }
-        if (key == KEY_RIGHT || key == KEY_D) {
-            panByPixels(-step, 0);
-            return true;
-        }
-        if (key == KEY_UP || key == KEY_W) {
-            panByPixels(0, step);
-            return true;
-        }
-        if (key == KEY_DOWN || key == KEY_S) {
-            panByPixels(0, -step);
+        if (key == KEY_SPACE || key == KEY_ENTER || key == KEY_KP_ENTER) {
+            if (expanded && pinX != null && !finished) {
+                return guessButton.trigger();
+            }
             return true;
         }
         return super.keyPressed(event);
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(0, 0, width, height, 0xC0101010);
-        graphics.fill(viewX - 2, viewY - 2, viewX + viewSize + 2, viewY + viewSize + 2, 0xFF303040);
-
-        // Map image clipped to the viewport.
-        graphics.enableScissor(viewX, viewY, viewX + viewSize, viewY + viewSize);
-        graphics.fill(viewX, viewY, viewX + viewSize, viewY + viewSize, 0xFF101014);
-        if (MapTexture.isLoaded()) {
-            int mapLeft = (int) Math.round(worldToScreenX(map.x1()));
-            int mapTop = (int) Math.round(worldToScreenY(map.z1()));
-            int mapW = (int) Math.round(map.widthBlocks() * pixelsPerBlock());
-            int mapH = (int) Math.round(map.depthBlocks() * pixelsPerBlock());
-            //? if >=26.4 {
-            /*graphics.blit(GuiPipeline.TEXTURED, MapTexture.id(), mapLeft, mapTop, 0.0f, 0.0f,
-                    mapW, mapH, MapTexture.width(), MapTexture.height(), MapTexture.width(), MapTexture.height());
-            *///?} else {
-            graphics.blit(RenderPipelines.GUI_TEXTURED, MapTexture.id(), mapLeft, mapTop, 0.0f, 0.0f,
-                    mapW, mapH, MapTexture.width(), MapTexture.height(), MapTexture.width(), MapTexture.height());
-            //?}
-        }
-
-        // Pin marker.
-        if (pinX != null && pinZ != null) {
-            int px = (int) Math.round(worldToScreenX(pinX));
-            int py = (int) Math.round(worldToScreenY(pinZ));
-            drawMarker(graphics, px, py);
-        }
-        graphics.disableScissor();
-
-        // Header: two centered lines so title and timer never collide on narrow windows.
-        graphics.drawString(font, title, (width - font.width(title)) / 2, 4, 0xFFFFFFFF, true);
-        GeoGameServer state = GeoSession.currentState(Minecraft.getInstance());
-        String timerText = "-";
-        if (state != null) {
-            int seconds = state.secondsRemaining();
-            timerText = String.format("Round %d/%d   Time %d:%02d", state.roundIndex() + 1, GeoSession.roundCount(),
-                    seconds / 60, seconds % 60);
-        }
-        graphics.drawString(font, timerText, (width - font.width(timerText)) / 2, 16, 0xFFFFFF80, true);
-
-        // Footer: two centered lines (pin/zoom, then controls).
-        int footerY = viewY + viewSize + 30;
-        String pinText = pinX == null ? "Click the map to place a pin" : String.format("Pin at (%.1f, %.1f)", pinX, pinZ);
-        String lineOne = String.format("%s   |   Zoom %.1fx", pinText, zoom);
-        graphics.drawString(font, lineOne, (width - font.width(lineOne)) / 2, footerY, 0xFFDDDDDD, true);
-        String lineTwo = "Scroll: zoom   Drag: pan   Enter: confirm   Esc/M: close";
-        graphics.drawString(font, lineTwo, (width - font.width(lineTwo)) / 2, footerY + 12, 0xFFAAAAAA, true);
-
-        super.render(graphics, mouseX, mouseY, partialTick);
-    }
-
-    private static void drawMarker(GuiGraphics graphics, int px, int py) {
-        graphics.fill(px - 4, py - 4, px + 4, py + 4, 0xFFFFFFFF);
-        graphics.fill(px - 3, py - 3, px + 3, py + 3, 0xFFE02020);
-        graphics.fill(px - 1, py - 1, px + 1, py + 1, 0xFFFFFFFF);
+    public boolean shouldCloseOnEsc() {
+        return false;
     }
 
     @Override

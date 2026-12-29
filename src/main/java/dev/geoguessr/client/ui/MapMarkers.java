@@ -1,5 +1,6 @@
 package dev.geoguessr.client.ui;
 
+import net.minecraft.client.gui.Font;
 //? if >=26.1 {
 /*import net.minecraft.client.gui.GuiGraphicsExtractor;
 *///?} else {
@@ -7,10 +8,27 @@ import net.minecraft.client.gui.GuiGraphics;
 //?}
 
 //~ if >=26.1 'GuiGraphics g' -> 'GuiGraphicsExtractor g' as geo_g
+//~ if >=26.1 'drawCenteredString(' -> 'centeredText(' as geo_ctext
 
 /** Reusable map markers and overlays: guess pin, real-spot flag, ring and dashed line. */
 public final class MapMarkers {
     private MapMarkers() {
+    }
+
+    /** Numbered circular badge used by the final-results map for guesses and real spots. */
+    public static void drawNumberBadge(GuiGraphics g, Font font, double cx, double cy, double radius,
+                                       int fillColor, String label, double alpha) {
+        if (radius < 1.0 || alpha <= 0.0) {
+            return;
+        }
+        int ix = (int) Math.round(cx);
+        int iy = (int) Math.round(cy);
+        int r = (int) Math.round(radius);
+        Theme.fillEllipse(g, cx, cy + radius * 0.85, radius * 1.15, radius * 0.45, Theme.withAlpha(0xFF000000, 0.32 * alpha));
+        Theme.fillCircle(g, ix, iy, r + 2, Theme.withAlpha(0xFFFFFFFF, alpha));
+        Theme.fillCircle(g, ix, iy, r, Theme.withAlpha(fillColor, alpha));
+        Theme.fillCircle(g, ix, iy, Math.max(1, r - 2), Theme.withAlpha(Theme.lerpColor(fillColor, 0xFFFFFFFF, 0.16), alpha));
+        g.drawCenteredString(font, label, ix, iy - 4, Theme.withAlpha(0xFF071226, alpha));
     }
 
     public static void drawDashedLine(GuiGraphics g, double x1, double y1, double x2, double y2,

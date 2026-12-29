@@ -50,6 +50,7 @@ public final class GeoGameServer {
     private double lastValidY;
     private double lastValidZ;
     private boolean rulesApplied;
+    private boolean clientReady;
     private volatile long clamps;
     private volatile GuessResult guess;
 
@@ -141,8 +142,16 @@ public final class GeoGameServer {
             if (players.isEmpty()) {
                 return;
             }
-            player = players.get(0);
-            beginRound(player);
+            if (player == null) {
+                player = players.get(0);
+                dropPlayerAtStart(player);
+                GeoguessrMod.LOGGER.info("Round {} world ready: player at drop, waiting for client chunks",
+                        round.roundIndex() + 1);
+            }
+            if (!clientReady) {
+                return;
+            }
+            startTimer();
         }
         if (phase != Phase.PLAYING || player == null) {
             return;
@@ -185,8 +194,14 @@ public final class GeoGameServer {
         }
     }
 
-    private void beginRound(ServerPlayer joined) {
-        dropPlayerAtStart(joined);
+    /** Called by the client loading screen once the chunks around the drop are rendered. */
+    public synchronized void markClientReady() {
+        if (phase == Phase.WAITING_FOR_PLAYER) {
+            clientReady = true;
+        }
+    }
+
+    private void startTimer() {
         int seconds = round.roundSeconds() > 0 ? round.roundSeconds() : Scoring.ROUND_SECONDS;
         ticksRemaining = seconds * 20;
         phase = Phase.PLAYING;
@@ -286,12 +301,16 @@ public final class GeoGameServer {
 
     /** Automated-test hook: put the active player at drop + (dx, dz) so the next tick must clamp it. */
     public void debugMovePlayer(double dx, double dz) {
-        if (phase != Phase.PLAYING || player == null) {
-            return;
-        }
-        GeoguessrMod.LOGGER.info("SELFTEST teleporting player to drop+({},{}) to exercise the 100-block limit", dx, dz);
-        player.teleportTo(dropX + dx, dropY, dropZ + dz);
-        player.setDeltaMovement(0.0, 0.0, 0.0);
+        // Scheduled onto the server thread: teleporting a ServerPlayer from the render thread
+        // races with server entity/chunk ticking.
+        server.execute(() -> {
+            if (phase != Phase.PLAYING || player == null) {
+                return;
+            }
+            GeoguessrMod.LOGGER.info("SELFTEST teleporting player to drop+({},{}) to exercise the 100-block limit", dx, dz);
+            player.teleportTo(dropX + dx, dropY, dropZ + dz);
+            player.setDeltaMovement(0.0, 0.0, 0.0);
+        });
     }
 
     public Phase phase() { return phase; }
