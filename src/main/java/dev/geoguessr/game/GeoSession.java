@@ -18,10 +18,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+
+//~ if >=26.2 'mc.screen' -> 'mc.gui.screen()' as geo_screen
+//~ if >=26.2 'mc.setScreen(' -> 'mc.gui.setScreen(' as geo_setscreen
+//~ if >=26.2 'Minecraft.getInstance().setScreen(' -> 'Minecraft.getInstance().gui.setScreen(' as geo_setscreen2
+//~ if >=26.2 'mc.getOverlay()' -> 'mc.gui.overlay()' as geo_overlay
 
 /**
  * Client-side game flow: chooses rounds, extracts bundled location zips into
@@ -43,6 +49,7 @@ public final class GeoSession {
     private static boolean loading;
     private static boolean initializedOnClient;
     private static boolean autostartTried;
+    private static int autostartWaitTicks;
     private static int testTicks;
     private static boolean clampTestDone;
     private static int autoRoundTicks;
@@ -115,7 +122,13 @@ public final class GeoSession {
             try {
                 net.minecraft.server.packs.repository.PackRepository packs =
                         net.minecraft.server.packs.repository.ServerPacksSource.createPackRepository(access);
+                //? if >=26.1 {
+                /*com.mojang.serialization.Dynamic<?> unfixed = access.getUnfixedDataTagWithFallback();
+                com.mojang.serialization.Dynamic<?> fixed = net.minecraft.util.datafix.DataFixers.getFileFixer().fix(access, unfixed, new net.minecraft.util.worldupdate.UpgradeProgress.Noop());
+                net.minecraft.server.WorldStem stem = flows.loadWorldStem(access, fixed, false, packs);
+                *///?} else {
                 net.minecraft.server.WorldStem stem = flows.loadWorldStem(access.getDataTag(), false, packs);
+                //?}
                 ((dev.geoguessr.mixin.WorldOpenFlowsInvoker) flows).geoguessr$openWorldDoLoad(access, stem, packs);
             } catch (Exception e) {
                 access.safeClose();
@@ -163,12 +176,22 @@ public final class GeoSession {
             initializedOnClient = true;
             cleanupStaleTemp();
         }
-        if (System.getProperty(TEST_AUTOSTART) != null && !autostartTried && mc.screen instanceof TitleScreen
-                && mc.getOverlay() == null && currentSessionDir == null && !loading) {
-            autostartTried = true;
-            GeoguessrMod.LOGGER.info("SELFTEST autostart: starting game from title screen");
-            startNewGame();
-            return;
+        if (System.getProperty(TEST_AUTOSTART) != null && !autostartTried && currentSessionDir == null && !loading
+                && mc.level == null) {
+            autostartWaitTicks++;
+            if (autostartWaitTicks >= 20 && mc.screen != null && mc.getOverlay() == null) {
+                autostartTried = true;
+                GeoguessrMod.LOGGER.info("SELFTEST autostart: starting game from {}",
+                        mc.screen.getClass().getSimpleName());
+                startNewGame();
+                return;
+            }
+            if (autostartWaitTicks % 60 == 0) {
+                GeoguessrMod.LOGGER.info("SELFTEST autostart waiting: screen={} overlay={} ticks={}",
+                        mc.screen == null ? "null" : mc.screen.getClass().getSimpleName(),
+                        mc.getOverlay() == null ? "null" : mc.getOverlay().getClass().getSimpleName(),
+                        autostartWaitTicks);
+            }
         }
         GeoGameServer state = currentState(mc);
         if (state == null) {

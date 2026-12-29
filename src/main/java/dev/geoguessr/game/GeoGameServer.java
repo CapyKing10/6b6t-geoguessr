@@ -238,8 +238,11 @@ public final class GeoGameServer {
     }
 
     private void applyRules() {
+        // 26.1+ dropped these setters; ADVANCE_TIME/ADVANCE_WEATHER=false keeps loaded weather/time frozen.
+        //? if <26.1 {
         level.setDayTime(6000L);
         level.setWeatherParameters(6_000_000, 6_000_000, false, false);
+        //?}
         GameRules rules = level.getGameRules();
         setRule(rules, GameRules.ADVANCE_TIME, false);
         setRule(rules, GameRules.ADVANCE_WEATHER, false);

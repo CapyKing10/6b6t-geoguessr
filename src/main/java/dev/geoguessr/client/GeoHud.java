@@ -4,7 +4,15 @@ import dev.geoguessr.core.Scoring;
 import dev.geoguessr.game.GeoGameServer;
 import dev.geoguessr.game.GeoSession;
 import net.minecraft.client.Minecraft;
+//? if >=26.1 {
+/*import net.minecraft.client.gui.GuiGraphicsExtractor;
+*///?} else {
 import net.minecraft.client.gui.GuiGraphics;
+//?}
+//~ if >=26.1 'render(GuiGraphics graphics' -> 'render(GuiGraphicsExtractor graphics' as geo_gui
+//~ if >=26.1 'drawString(' -> 'text(' as geo_text
+
+//~ if >=26.2 'mc.screen' -> 'mc.gui.screen()' as geo_screen
 
 /** In-game round HUD: timer, round number and the 100-block walk budget. */
 public final class GeoHud {
@@ -13,6 +21,9 @@ public final class GeoHud {
 
     public static void render(GuiGraphics graphics) {
         Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null) {
+            return;
+        }
         GeoGameServer state = GeoSession.currentState(mc);
         if (state == null || state.phase() != GeoGameServer.Phase.PLAYING) {
             return;

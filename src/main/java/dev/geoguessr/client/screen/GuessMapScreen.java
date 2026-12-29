@@ -5,14 +5,29 @@ import dev.geoguessr.game.GeoGameServer;
 import dev.geoguessr.game.GeoSession;
 import dev.geoguessr.game.PackManifest;
 import net.minecraft.client.Minecraft;
+//? if >=26.1 {
+/*import net.minecraft.client.gui.GuiGraphicsExtractor;
+*///?} else {
 import net.minecraft.client.gui.GuiGraphics;
+//?}
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+//? if >=26.4 {
+/*import net.minecraft.client.gui.GuiPipeline;
+*///?} else {
 import net.minecraft.client.renderer.RenderPipelines;
+//?}
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
+
+//~ if >=26.1 <26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick)' as geo_render
+//~ if >=26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics)' as geo_render264
+//~ if >=26.1 <26.4 'super.render(graphics, mouseX, mouseY, partialTick)' -> 'super.extractRenderState(graphics, mouseX, mouseY, partialTick)' as geo_super
+//~ if >=26.4 'super.render(graphics, mouseX, mouseY, partialTick)' -> 'super.extractRenderState(graphics)' as geo_super264
+//~ if >=26.1 'drawMarker(GuiGraphics' -> 'drawMarker(GuiGraphicsExtractor' as geo_marker
+//~ if >=26.1 'drawString(' -> 'text(' as geo_text
+//~ if >=26.1 'drawCenteredString(' -> 'centeredText(' as geo_ctext
 
 /**
  * Full-screen guess map: scroll to zoom, drag to pan, click to place a pin and
@@ -23,6 +38,19 @@ import org.lwjgl.glfw.GLFW;
 public final class GuessMapScreen extends Screen {
     private static final double MIN_ZOOM = 1.0;
     private static final double MAX_ZOOM = 8.0;
+    // GLFW key codes (stable across Minecraft versions; avoids a direct LWJGL import on 26.4+).
+    private static final int MOUSE_LEFT = 0;
+    private static final int KEY_ENTER = 257;
+    private static final int KEY_KP_ENTER = 335;
+    private static final int KEY_M = 77;
+    private static final int KEY_LEFT = 263;
+    private static final int KEY_RIGHT = 262;
+    private static final int KEY_UP = 265;
+    private static final int KEY_DOWN = 264;
+    private static final int KEY_A = 65;
+    private static final int KEY_D = 68;
+    private static final int KEY_W = 87;
+    private static final int KEY_S = 83;
 
     private final PackManifest.MapInfo map;
     private double centerX;
@@ -180,7 +208,7 @@ public final class GuessMapScreen extends Screen {
         if (super.mouseClicked(event, doubleClick)) {
             return true;
         }
-        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT && insideViewport(event.x(), event.y())) {
+        if (event.button() == MOUSE_LEFT && insideViewport(event.x(), event.y())) {
             dragging = true;
             dragMoved = false;
             dragLastX = event.x();
@@ -194,7 +222,7 @@ public final class GuessMapScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (dragging && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (dragging && event.button() == MOUSE_LEFT) {
             if (!dragMoved && Math.hypot(event.x() - dragStartX, event.y() - dragStartY) > 3.0) {
                 dragMoved = true;
             }
@@ -210,7 +238,7 @@ public final class GuessMapScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (dragging && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (dragging && event.button() == MOUSE_LEFT) {
             dragging = false;
             if (!dragMoved && insideViewport(event.x(), event.y())) {
                 pinX = Math.max(map.x1(), Math.min(map.x2(), screenToWorldX(event.x())));
@@ -227,28 +255,28 @@ public final class GuessMapScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
-        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+        if (key == KEY_ENTER || key == KEY_KP_ENTER) {
             confirmGuess();
             return true;
         }
-        if (key == GLFW.GLFW_KEY_M) {
+        if (key == KEY_M) {
             onClose();
             return true;
         }
         double step = 40.0;
-        if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_A) {
+        if (key == KEY_LEFT || key == KEY_A) {
             panByPixels(step, 0);
             return true;
         }
-        if (key == GLFW.GLFW_KEY_RIGHT || key == GLFW.GLFW_KEY_D) {
+        if (key == KEY_RIGHT || key == KEY_D) {
             panByPixels(-step, 0);
             return true;
         }
-        if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_W) {
+        if (key == KEY_UP || key == KEY_W) {
             panByPixels(0, step);
             return true;
         }
-        if (key == GLFW.GLFW_KEY_DOWN || key == GLFW.GLFW_KEY_S) {
+        if (key == KEY_DOWN || key == KEY_S) {
             panByPixels(0, -step);
             return true;
         }
@@ -268,8 +296,13 @@ public final class GuessMapScreen extends Screen {
             int mapTop = (int) Math.round(worldToScreenY(map.z1()));
             int mapW = (int) Math.round(map.widthBlocks() * pixelsPerBlock());
             int mapH = (int) Math.round(map.depthBlocks() * pixelsPerBlock());
+            //? if >=26.4 {
+            /*graphics.blit(GuiPipeline.TEXTURED, MapTexture.id(), mapLeft, mapTop, 0.0f, 0.0f,
+                    mapW, mapH, MapTexture.width(), MapTexture.height(), MapTexture.width(), MapTexture.height());
+            *///?} else {
             graphics.blit(RenderPipelines.GUI_TEXTURED, MapTexture.id(), mapLeft, mapTop, 0.0f, 0.0f,
                     mapW, mapH, MapTexture.width(), MapTexture.height(), MapTexture.width(), MapTexture.height());
+            //?}
         }
 
         // Pin marker.

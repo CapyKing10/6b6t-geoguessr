@@ -1,9 +1,23 @@
 plugins {
-    id 'fabric-loom' version '1.15.5'
+    id 'net.fabricmc.fabric-loom-remap' version '1.20.2' apply false
+    id 'net.fabricmc.fabric-loom' version '1.20.2' apply false
 }
+
+def modern = sc.eval(sc.current.version, '>=26.1')
+apply plugin: modern ? 'net.fabricmc.fabric-loom' : 'net.fabricmc.fabric-loom-remap'
 
 def mcVersion = sc.current.version
 def loaderVersion = property('deps.fabric_loader').toString()
+def javaVersion = modern ? 25 : 21
+def mixinCompat = modern ? 'JAVA_25' : 'JAVA_21'
+def latestApi = sc.eval(mcVersion, '>=26.4')
+// 26.3 moved HUD extraction from Gui.render to Hud.extractRenderState; GuiMixin no longer applies there.
+def hudApi = sc.eval(mcVersion, '>=26.3')
+def extraMixins = hudApi ? ', "geoguessr.modern.mixins.json"' : ''
+def guiMixinEntry = hudApi ? '' : ', "GuiMixin"'
+def minecraftConstraint = modern ? '>=26.1 <26.5' : "~${mcVersion}"
+// HudMixin only exists on versions that extract the HUD through Hud (26.3+).
+stonecutter.files.disable(!hudApi, 'dev/geoguessr/mixin/HudMixin.java')
 
 version = "${property('mod.version')}+${mcVersion}"
 group = property('maven_group')
@@ -36,8 +50,16 @@ repositories {
 
 dependencies {
     minecraft "com.mojang:minecraft:${mcVersion}"
-    mappings loom.officialMojangMappings()
-    modImplementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    if (!modern) {
+        // 1.21.11 is obfuscated; 26.1+ ships with Mojang names already.
+        mappings loom.officialMojangMappings()
+    }
+    if (modern) {
+        // The non-remap Loom plugin uses ordinary Gradle configurations.
+        implementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    } else {
+        modImplementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    }
 
     // Cutter-side region code lives in core; the mod does not load it at runtime.
     compileOnly 'org.lz4:lz4-java:1.8.0'
@@ -50,12 +72,22 @@ processResources {
     inputs.property 'version', project.version
     inputs.property 'minecraft_version', mcVersion
     inputs.property 'loader_version', loaderVersion
+    inputs.property 'java_version', javaVersion
+    inputs.property 'mixin_compat', mixinCompat
+    inputs.property 'extra_mixins', extraMixins
+    inputs.property 'gui_mixin', guiMixinEntry
+    inputs.property 'minecraft_constraint', minecraftConstraint
     filteringCharset = 'UTF-8'
 
-    filesMatching('fabric.mod.json') {
+    filesMatching(['fabric.mod.json', 'geoguessr.client.mixins.json', 'geoguessr.modern.mixins.json']) {
         expand version: project.version,
                minecraft_version: mcVersion,
-               loader_version: loaderVersion
+               loader_version: loaderVersion,
+               java_version: javaVersion,
+               mixin_compat: mixinCompat,
+               extra_mixins: extraMixins,
+               gui_mixin: guiMixinEntry,
+               minecraft_constraint: minecraftConstraint
     }
 
     // The 20-location cut pack is built into the jar from tools/out/pack.
@@ -64,19 +96,27 @@ processResources {
         from(packDir) {
             into 'assets/geoguessr/pack'
         }
+        if (latestApi) {
+            // 26.4+ loads GUI textures from the resource manager by their asset path.
+            from(packDir) {
+                include 'map.png'
+                into 'assets/geoguessr/textures/gui'
+                rename { 'pack_map.png' }
+            }
+        }
     }
 }
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of(javaVersion)
     }
     withSourcesJar()
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.release = 21
+    options.release = javaVersion
 }
 
 tasks.withType(Test).configureEach {
