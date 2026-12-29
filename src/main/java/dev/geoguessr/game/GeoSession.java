@@ -39,6 +39,7 @@ public final class GeoSession {
     private static final String TEST_CLAMP = "geoguessr.test.clamp";
     private static final String TEST_AUTO_PLAY = "geoguessr.test.autoPlay";
     private static final String TEST_HOLD_MAP = "geoguessr.test.holdMap";
+    private static final String TEST_HOLD_RESULT = "geoguessr.test.holdResult";
     private static final String TEST_ROUND_SECONDS = "geoguessr.test.roundSeconds";
 
     private static LocationPackSource source;
@@ -281,6 +282,9 @@ public final class GeoSession {
     private static void runAutoAdvance(Minecraft mc) {
         if (autoDone) {
             return;
+        }
+        if (System.getProperty(TEST_HOLD_RESULT) != null && mc.screen instanceof RoundResultScreen) {
+            return; // visual-test mode: keep the round result on screen
         }
         net.minecraft.client.gui.screens.Screen screen = mc.screen;
         if (screen != autoScreen) {

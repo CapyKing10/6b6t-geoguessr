@@ -43,6 +43,14 @@ loom {
                 vmArg '-Dgeoguessr.test.holdMap=true'
                 vmArg "-Dgeoguessr.test.roundSeconds=${project.findProperty('geoTestSeconds') ?: '14'}"
             }
+            if (project.hasProperty('geoVisual')) {
+                // Visual check: autoPlay round 1 and stop on its animated round result screen.
+                vmArg '-Dgeoguessr.test.autostart=true'
+                vmArg '-Dgeoguessr.test.clamp=true'
+                vmArg '-Dgeoguessr.test.autoPlay=true'
+                vmArg '-Dgeoguessr.test.holdResult=true'
+                vmArg "-Dgeoguessr.test.roundSeconds=${project.findProperty('geoTestSeconds') ?: '6'}"
+            }
         }
     }
 }
