@@ -24,6 +24,10 @@ import java.util.Map;
 public final class GeoGameServer {
     public enum Phase { WAITING_FOR_PLAYER, PLAYING, ROUND_OVER }
 
+    /** The submitted guess and its server-computed score. Null until a guess exists. */
+    public record GuessResult(double x, double z, double distance, int score, boolean timeUp) {
+    }
+
     private static final int ROUND_TICKS = Scoring.ROUND_SECONDS * 20;
     private static final double LIMIT = Scoring.WALK_LIMIT;
     private static final double LIMIT_EPSILON = 1.0e-4;
@@ -37,16 +41,17 @@ public final class GeoGameServer {
     private final double dropY;
     private final double dropZ;
 
-    private Phase phase = Phase.WAITING_FOR_PLAYER;
+    private volatile Phase phase = Phase.WAITING_FOR_PLAYER;
     private ServerPlayer player;
-    private int ticksRemaining = ROUND_TICKS;
-    private double currentDistance;
-    private double maximumDistance;
+    private volatile int ticksRemaining = ROUND_TICKS;
+    private volatile double currentDistance;
+    private volatile double maximumDistance;
     private double lastValidX;
     private double lastValidY;
     private double lastValidZ;
     private boolean rulesApplied;
-    private long clamps;
+    private volatile long clamps;
+    private volatile GuessResult guess;
 
     private GeoGameServer(MinecraftServer server, PendingRound round) {
         this.server = server;
@@ -83,6 +88,35 @@ public final class GeoGameServer {
         state.tick();
     }
 
+    /**
+     * Server-side guess submission. A normal guess is only accepted while the
+     * round is running; when the timer has just expired a pin that was already
+     * placed on the open map may still be submitted once (timeUp=true).
+     */
+    public synchronized boolean submitGuess(double guessX, double guessZ, boolean timeUp) {
+        if (guess != null || phase == Phase.WAITING_FOR_PLAYER) {
+            return false;
+        }
+        if (!timeUp && phase != Phase.PLAYING) {
+            return false;
+        }
+        PackManifest.MapInfo map = round.manifest().map();
+        double gx = Math.max(map.x1(), Math.min(map.x2(), guessX));
+        double gz = Math.max(map.z1(), Math.min(map.z2(), guessZ));
+        double distance = Scoring.distance(gx, gz, round.location().answer().x(), round.location().answer().z());
+        int score = Scoring.roundScore(distance, map.widthBlocks());
+        guess = new GuessResult(gx, gz, distance, score, timeUp);
+        phase = Phase.ROUND_OVER;
+        GeoguessrMod.LOGGER.info("Guess stored: round={} guess=({},{}) timeUp={} distance={} score={}",
+                round.roundIndex() + 1, String.format("%.1f", gx), String.format("%.1f", gz), timeUp,
+                String.format("%.1f", distance), score);
+        return true;
+    }
+
+    public synchronized GuessResult guess() {
+        return guess;
+    }
+
     public static void onServerStopped(MinecraftServer server) {
         GeoGameServer removed = STATES.remove(server);
         if (removed != null) {
@@ -94,7 +128,7 @@ public final class GeoGameServer {
         pending = null;
     }
 
-    private void tick() {
+    private synchronized void tick() {
         if (level == null) {
             return;
         }

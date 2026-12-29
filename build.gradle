@@ -12,6 +12,20 @@ base {
     archivesName = property('archives_base_name')
 }
 
+loom {
+    runs {
+        client {
+            // Opt-in automated test run: .\gradlew -PgeoTest -PgeoTestSeconds=5 :1.21.11:runClient
+            if (project.hasProperty('geoTest')) {
+                vmArg '-Dgeoguessr.test.autostart=true'
+                vmArg '-Dgeoguessr.test.clamp=true'
+                vmArg '-Dgeoguessr.test.autoPlay=true'
+                vmArg "-Dgeoguessr.test.roundSeconds=${project.findProperty('geoTestSeconds') ?: '5'}"
+            }
+        }
+    }
+}
+
 repositories {
     maven {
         name = 'Fabric'

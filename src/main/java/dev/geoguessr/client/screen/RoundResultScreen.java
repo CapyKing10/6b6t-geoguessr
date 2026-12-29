@@ -1,24 +1,24 @@
 package dev.geoguessr.client.screen;
 
+import dev.geoguessr.game.GeoGameServer;
 import dev.geoguessr.game.GeoSession;
+import dev.geoguessr.game.PackManifest;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/** Shown when a round ends. The full guess/answer result is added in milestone 4. */
+/** Shows the guess, the real spot, the distance and the round score. */
 public final class RoundResultScreen extends Screen {
     private final int roundIndex;
-    private final String locationId;
-    private final double maxDistance;
-    private final long clamps;
+    private final PackManifest.LocationEntry location;
+    private final GeoGameServer.GuessResult guess;
 
-    public RoundResultScreen(int roundIndex, String locationId, double maxDistance, long clamps) {
-        super(Component.literal("Round " + (roundIndex + 1) + " complete"));
+    public RoundResultScreen(int roundIndex, PackManifest.LocationEntry location, GeoGameServer.GuessResult guess) {
+        super(Component.literal("Round " + (roundIndex + 1) + " result"));
         this.roundIndex = roundIndex;
-        this.locationId = locationId;
-        this.maxDistance = maxDistance;
-        this.clamps = clamps;
+        this.location = location;
+        this.guess = guess;
     }
 
     @Override
@@ -26,21 +26,48 @@ public final class RoundResultScreen extends Screen {
         boolean last = roundIndex + 1 >= GeoSession.roundCount();
         addRenderableWidget(Button.builder(Component.literal(last ? "Final results" : "Next round"),
                         button -> GeoSession.continueAfterResult())
-                .bounds(width / 2 - 100, height / 2 + 56, 200, 20).build());
+                .bounds(width / 2 - 100, height / 2 + 74, 200, 20).build());
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(width / 2 - 170, 36, width / 2 + 170, height - 36, 0xC0101010);
-        graphics.drawCenteredString(font, title, width / 2, 56, 0xFFFFFF);
-        graphics.drawCenteredString(font, Component.literal("Time's up!"), width / 2, 82, 0xFFE080);
-        graphics.drawCenteredString(font, Component.literal("Location: " + locationId), width / 2, 106, 0xCCCCCC);
-        graphics.drawCenteredString(font, Component.literal(String.format("Walked: %.1f / 100 blocks", maxDistance)),
-                width / 2, 122, 0xCCCCCC);
-        graphics.drawCenteredString(font, Component.literal("Movement-limit clamps: " + clamps),
-                width / 2, 138, 0x999999);
-        graphics.drawCenteredString(font, Component.literal("Guess map and scoring come in the next milestone"),
-                width / 2, 170, 0x888888);
+        int left = width / 2 - 190;
+        int right = width / 2 + 190;
+        graphics.fill(left, 30, right, Math.min(height - 20, 30 + 250), 0xD8101010);
+        graphics.drawCenteredString(font, title, width / 2, 46, 0xFFFFFF);
+
+        double answerX = location.answer().x();
+        double answerZ = location.answer().z();
+        int y = 74;
+        if (guess == null) {
+            graphics.drawCenteredString(font, Component.literal("No guess placed - 0 points"), width / 2, y, 0xFF8080);
+            y += 20;
+        } else {
+            graphics.drawCenteredString(font,
+                    Component.literal(String.format("Your guess:  %.1f, %.1f", guess.x(), guess.z())),
+                    width / 2, y, 0xFFFFFF);
+            y += 20;
+        }
+        graphics.drawCenteredString(font,
+                Component.literal(String.format("Real spot:  %.1f, %.1f", answerX, answerZ)),
+                width / 2, y, 0xFFFFFF);
+        y += 24;
+        if (guess != null) {
+            graphics.drawCenteredString(font,
+                    Component.literal(String.format("Distance:  %.1f blocks", guess.distance())),
+                    width / 2, y, 0xCCCCCC);
+        } else {
+            graphics.drawCenteredString(font, Component.literal("Distance:  -"), width / 2, y, 0xCCCCCC);
+        }
+        y += 30;
+        int score = guess == null ? 0 : guess.score();
+        graphics.drawCenteredString(font, Component.literal(score + " / 5000 points"), width / 2, y, 0xFFE060);
+        y += 22;
+        double mapWidth = GeoSession.manifest().map().widthBlocks();
+        graphics.drawCenteredString(font,
+                Component.literal(String.format("Round %d of %d   |   map width %d, S = %.1f blocks",
+                        roundIndex + 1, GeoSession.roundCount(), (int) mapWidth, GeoSession.manifest().map().scale())),
+                width / 2, y, 0x999999);
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 

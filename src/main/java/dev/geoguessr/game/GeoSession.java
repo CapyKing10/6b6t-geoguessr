@@ -2,6 +2,7 @@ package dev.geoguessr.game;
 
 import dev.geoguessr.GeoguessrMod;
 import dev.geoguessr.client.screen.FinalResultScreen;
+import dev.geoguessr.client.screen.GuessMapScreen;
 import dev.geoguessr.client.screen.RoundResultScreen;
 import dev.geoguessr.core.Scoring;
 import net.fabricmc.loader.api.FabricLoader;
@@ -30,6 +31,7 @@ public final class GeoSession {
     public static final String TEMP_ROOT_NAME = "geoguessr-temp";
     private static final String TEST_AUTOSTART = "geoguessr.test.autostart";
     private static final String TEST_CLAMP = "geoguessr.test.clamp";
+    private static final String TEST_AUTO_PLAY = "geoguessr.test.autoPlay";
     private static final String TEST_ROUND_SECONDS = "geoguessr.test.roundSeconds";
 
     private static LocationPackSource source;
@@ -43,6 +45,10 @@ public final class GeoSession {
     private static boolean autostartTried;
     private static int testTicks;
     private static boolean clampTestDone;
+    private static int autoRoundTicks;
+    private static net.minecraft.client.gui.screens.Screen autoScreen;
+    private static int autoScreenTicks;
+    private static boolean autoDone;
 
     private GeoSession() {
     }
@@ -75,6 +81,10 @@ public final class GeoSession {
         resultOpened = false;
         clampTestDone = false;
         testTicks = 0;
+        autoRoundTicks = 0;
+        autoScreen = null;
+        autoScreenTicks = 0;
+        autoDone = false;
         PackManifest.LocationEntry location = manifest.locations().get(roundIndex);
         Path sessionRoot = tempRoot();
         Path savesRoot = mc.gameDirectory.toPath().resolve("saves").toAbsolutePath().normalize();
@@ -96,18 +106,32 @@ public final class GeoSession {
         PendingRound pending = new PendingRound(roundIndex, source, manifest, location, sessionDir, "world", seconds);
         GeoGameServer.setPending(pending);
         GeoguessrMod.LOGGER.info("Opening temp world for {} at {} (round {})", location.id(), worldDir, roundIndex + 1);
-        WorldOpenFlows flows = new WorldOpenFlows(mc, LevelStorageSource.createDefault(sessionDir));
-        flows.openWorld("world", () -> {
-            GeoguessrMod.LOGGER.error("Failed to open temp world for {}", location.id());
-            GeoGameServer.clearPending();
-            if (sessionDir.equals(currentSessionDir)) {
-                currentSessionDir = null;
-                deleteRecursively(sessionDir);
+        LevelStorageSource levelSource = LevelStorageSource.createDefault(sessionDir);
+        WorldOpenFlows flows = new WorldOpenFlows(mc, levelSource);
+        try {
+            mc.setScreenAndShow(new net.minecraft.client.gui.screens.GenericMessageScreen(
+                    net.minecraft.network.chat.Component.translatable("selectWorld.resource_load")));
+            LevelStorageSource.LevelStorageAccess access = levelSource.createAccess("world");
+            try {
+                net.minecraft.server.packs.repository.PackRepository packs =
+                        net.minecraft.server.packs.repository.ServerPacksSource.createPackRepository(access);
+                net.minecraft.server.WorldStem stem = flows.loadWorldStem(access.getDataTag(), false, packs);
+                ((dev.geoguessr.mixin.WorldOpenFlowsInvoker) flows).geoguessr$openWorldDoLoad(access, stem, packs);
+            } catch (Exception e) {
+                access.safeClose();
+                GeoGameServer.clearPending();
+                if (sessionDir.equals(currentSessionDir)) {
+                    currentSessionDir = null;
+                    deleteRecursively(sessionDir);
+                }
+                loading = false;
+                GeoguessrMod.LOGGER.error("Failed to open temp world for {}", location.id(), e);
+                mc.setScreen(new TitleScreen());
+                return;
             }
+        } finally {
             loading = false;
-            mc.setScreen(new TitleScreen());
-        });
-        loading = false;
+        }
     }
 
     private static void extractLocation(LocationPackSource pack, PackManifest.LocationEntry location, Path worldDir) throws IOException {
@@ -157,12 +181,161 @@ public final class GeoSession {
                 state.debugMovePlayer(150.0, 0.0);
             }
         }
-        if (state.phase() == GeoGameServer.Phase.ROUND_OVER && !resultOpened) {
-            resultOpened = true;
-            GeoguessrMod.LOGGER.info("SELFTEST/FLOW opening round result screen for round {}", roundIndex + 1);
-            mc.setScreen(new RoundResultScreen(roundIndex, manifest.locations().get(roundIndex).id(),
-                    state.maximumDistance(), state.clamps()));
+        if (System.getProperty(TEST_AUTO_PLAY) != null && state.phase() == GeoGameServer.Phase.PLAYING) {
+            runAutoPlay(mc, state);
         }
+        if (state.phase() == GeoGameServer.Phase.ROUND_OVER && !resultOpened) {
+            if (mc.screen instanceof GuessMapScreen guessMap) {
+                // Time ran out while the map is open: submit the placed pin (if any) first.
+                guessMap.handleTimeUp();
+            } else {
+                showRoundResult(mc, state);
+            }
+        }
+        if (System.getProperty(TEST_AUTO_PLAY) != null) {
+            runAutoAdvance(mc);
+        }
+    }
+
+    /** Gated by -Dgeoguessr.test.autoPlay: drives all five rounds through the real screens/server. */
+    private static void runAutoPlay(Minecraft mc, GeoGameServer state) {
+        autoRoundTicks++;
+        PackManifest.LocationEntry entry = manifest.locations().get(roundIndex);
+        double ax = entry.answer().x();
+        double az = entry.answer().z();
+        switch (roundIndex) {
+            case 0 -> {
+                if (autoRoundTicks == 30) {
+                    openGuessMap();
+                } else if (autoRoundTicks == 40 && mc.screen instanceof GuessMapScreen map) {
+                    map.selftestZoomAndPan(2.0, 15, -10);
+                    map.selftestPlacePin(ax + 37.5, az - 24.5);
+                    map.selftestConfirm();
+                }
+            }
+            case 1 -> {
+                if (autoRoundTicks == 20) {
+                    openGuessMap();
+                } else if (autoRoundTicks == 28 && mc.screen instanceof GuessMapScreen map) {
+                    // Leave the pin on the map without confirming: the timer must submit it.
+                    map.selftestZoomAndPan(1.0, 10, 10);
+                    map.selftestPlacePin(ax - 60.0, az + 80.0);
+                }
+            }
+            case 2 -> {
+                // No guess at all: timer expiry must produce 0 points.
+            }
+            case 3 -> {
+                if (autoRoundTicks == 20) {
+                    openGuessMap();
+                } else if (autoRoundTicks == 28 && mc.screen instanceof GuessMapScreen map) {
+                    map.selftestZoomAndPan(-2.0, -12, 8);
+                    map.selftestPlacePin(ax, az);
+                    map.selftestConfirm();
+                }
+            }
+            case 4 -> {
+                if (autoRoundTicks == 20) {
+                    openGuessMap();
+                } else if (autoRoundTicks == 28 && mc.screen instanceof GuessMapScreen map) {
+                    map.selftestPlacePin(ax, az); // time-up auto-submits this pin
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private static void runAutoAdvance(Minecraft mc) {
+        if (autoDone) {
+            return;
+        }
+        net.minecraft.client.gui.screens.Screen screen = mc.screen;
+        if (screen != autoScreen) {
+            autoScreen = screen;
+            autoScreenTicks = 0;
+        }
+        if (!(screen instanceof RoundResultScreen) && !(screen instanceof FinalResultScreen)) {
+            return;
+        }
+        autoScreenTicks++;
+        if (autoScreenTicks < 20) {
+            return;
+        }
+        if (screen instanceof FinalResultScreen) {
+            int total = 0;
+            for (int score : roundScores) {
+                total += Math.max(0, score);
+            }
+            double mapWidth = manifest.map().widthBlocks();
+            int[] expected = {
+                    Scoring.roundScore(Math.hypot(37.5, 24.5), mapWidth),
+                    Scoring.roundScore(Math.hypot(60.0, 80.0), mapWidth),
+                    0,
+                    Scoring.roundScore(0.0, mapWidth),
+                    Scoring.roundScore(0.0, mapWidth)
+            };
+            boolean scoresOk = java.util.Arrays.equals(roundScores, expected);
+            GeoguessrMod.LOGGER.info("SELFTEST scores={} expected={} total={} scoresOk={} mapTextureLoaded={}",
+                    java.util.Arrays.toString(roundScores), java.util.Arrays.toString(expected), total, scoresOk,
+                    dev.geoguessr.client.MapTexture.isLoaded());
+            autoDone = true;
+            leaveToTitle();
+            long remaining;
+            try (Stream<Path> children = Files.list(tempRoot())) {
+                remaining = children.count();
+            } catch (IOException e) {
+                remaining = -1;
+            }
+            GeoguessrMod.LOGGER.info("SELFTEST COMPLETE screen={} tempDirsRemaining={} scoresOk={}",
+                    mc.screen == null ? "null" : mc.screen.getClass().getSimpleName(), remaining, scoresOk);
+        } else {
+            continueAfterResult();
+        }
+    }
+
+    /** M keybind: open the guess map while a round is running. */
+    public static void openGuessMap() {
+        Minecraft mc = Minecraft.getInstance();
+        GeoGameServer state = currentState(mc);
+        if (state == null || state.phase() != GeoGameServer.Phase.PLAYING || resultOpened || loading) {
+            return;
+        }
+        if (mc.screen != null && !(mc.screen instanceof GuessMapScreen)) {
+            return;
+        }
+        mc.setScreen(new GuessMapScreen());
+    }
+
+    /**
+     * Stores the guess on the server state and opens the round result screen.
+     * A null pin means no guess was placed, which scores 0.
+     */
+    public static void submitGuessAndShowResult(Double guessX, Double guessZ, boolean timeUp) {
+        Minecraft mc = Minecraft.getInstance();
+        GeoGameServer state = currentState(mc);
+        if (state == null) {
+            return;
+        }
+        if (guessX != null && guessZ != null) {
+            boolean accepted = state.submitGuess(guessX, guessZ, timeUp);
+            if (!accepted) {
+                GeoguessrMod.LOGGER.info("Guess was not accepted (already stored or round not accepting guesses)");
+            }
+        }
+        showRoundResult(mc, state);
+    }
+
+    private static void showRoundResult(Minecraft mc, GeoGameServer state) {
+        if (resultOpened) {
+            return;
+        }
+        resultOpened = true;
+        GeoGameServer.GuessResult guess = state.guess();
+        roundScores[roundIndex] = guess == null ? 0 : guess.score();
+        GeoguessrMod.LOGGER.info("FLOW opening round result screen for round {}: guess={} score={}",
+                roundIndex + 1, guess == null ? "none" : "(" + String.format("%.1f", guess.x()) + "," + String.format("%.1f", guess.z()) + ")",
+                roundScores[roundIndex]);
+        mc.setScreen(new RoundResultScreen(roundIndex, manifest.locations().get(roundIndex), guess));
     }
 
     public static GeoGameServer currentState(Minecraft mc) {
@@ -199,7 +372,14 @@ public final class GeoSession {
         currentSessionDir = null;
         resultOpened = false;
         GeoGameServer.clearPending();
-        mc.disconnect(null, false);
+        // Stop the integrated server first: otherwise disconnectFromWorld can wait forever
+        // for a paused singleplayer server that still has its result screen open.
+        var integrated = mc.getSingleplayerServer();
+        if (integrated != null) {
+            integrated.halt(false);
+        }
+        mc.disconnect(new net.minecraft.client.gui.screens.GenericMessageScreen(
+                net.minecraft.network.chat.Component.literal("Loading...")), false);
         deleteRecursively(oldSession);
         next.run();
     }
@@ -241,6 +421,7 @@ public final class GeoSession {
         }
     }
 
+    public static LocationPackSource source() { return source; }
     public static PackManifest manifest() { return manifest; }
     public static int roundIndex() { return roundIndex; }
     public static int roundCount() { return manifest == null ? 0 : Math.min(Scoring.ROUNDS, manifest.locations().size()); }

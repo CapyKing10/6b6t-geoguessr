@@ -157,7 +157,9 @@ public final class RegionFile {
         int timestamp = (int) (System.currentTimeMillis() / 1000L);
         for (Map.Entry<Integer, Chunk> entry : chunks.entrySet()) {
             Chunk chunk = entry.getValue();
-            int total = 5 + chunk.compressed.length;
+            // Anvil: the 4-byte length counts the compression byte + compressed payload.
+            int dataLength = 1 + chunk.compressed.length;
+            int total = 4 + dataLength;
             int sectors = (total + SECTOR_BYTES - 1) / SECTOR_BYTES;
             if (nextSector + sectors > 0xFFFFFF) {
                 throw new IOException("Region file too large");
@@ -167,7 +169,7 @@ public final class RegionFile {
             headerBuffer.putInt(SECTOR_BYTES + index * 4, timestamp);
 
             byte[] sizeAndType = ByteBuffer.allocate(5)
-                    .putInt(total).put((byte) chunk.compression).array();
+                    .putInt(dataLength).put((byte) chunk.compression).array();
             out.write(sizeAndType);
             out.write(chunk.compressed);
             int written = total;

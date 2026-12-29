@@ -110,6 +110,19 @@ class RegionFileTest {
         Path file = tempDir.resolve("r.0.0.mca");
         region.write(file);
 
+        // Verify the on-disk Anvil contract: length counts compression byte + payload and
+        // the header's sector count fits 4 + length without being larger than necessary.
+        byte[] raw = Files.readAllBytes(file);
+        int index = RegionFile.index(1, 2);
+        int location = java.nio.ByteBuffer.wrap(raw).getInt(index * 4);
+        int offset = location >>> 8;
+        int sectors = location & 0xFF;
+        int length = java.nio.ByteBuffer.wrap(raw, offset * RegionFile.SECTOR_BYTES, 4).getInt();
+        int storedBytes = region.chunks().get(index).compressed().length;
+        assertEquals(storedBytes + 1, length);
+        assertTrue(4 + length <= sectors * RegionFile.SECTOR_BYTES);
+        assertTrue(4 + length > (sectors - 1) * RegionFile.SECTOR_BYTES);
+
         RegionFile reread = RegionFile.read(file);
         CompoundTag read = reread.readNbt(1, 2);
         assertArrayEquals(noise, ((Nbt.ByteArrayTag) read.get("blob")).value);

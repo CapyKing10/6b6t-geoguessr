@@ -1,0 +1,315 @@
+package dev.geoguessr.client.screen;
+
+import dev.geoguessr.client.MapTexture;
+import dev.geoguessr.game.GeoGameServer;
+import dev.geoguessr.game.GeoSession;
+import dev.geoguessr.game.PackManifest;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+
+/**
+ * Full-screen guess map: scroll to zoom, drag to pan, click to place a pin and
+ * confirm. The integrated server keeps ticking while this screen is open, so
+ * the timer is real: at 0 the placed pin is submitted automatically (or the
+ * round scores 0 when no pin was placed).
+ */
+public final class GuessMapScreen extends Screen {
+    private static final double MIN_ZOOM = 1.0;
+    private static final double MAX_ZOOM = 8.0;
+
+    private final PackManifest.MapInfo map;
+    private double centerX;
+    private double centerZ;
+    private double zoom = 1.0;
+    private Double pinX;
+    private Double pinZ;
+    private int viewX;
+    private int viewY;
+    private int viewSize;
+    private Button confirmButton;
+    private boolean dragging;
+    private boolean dragMoved;
+    private double dragLastX;
+    private double dragLastY;
+    private double dragStartX;
+    private double dragStartY;
+    private boolean finished;
+
+    public GuessMapScreen() {
+        super(Component.literal("Place your guess"));
+        this.map = GeoSession.manifest().map();
+        this.centerX = (map.x1() + map.x2()) / 2.0;
+        this.centerZ = (map.z1() + map.z2()) / 2.0;
+        MapTexture.ensureLoaded();
+    }
+
+    @Override
+    protected void init() {
+        int top = 26;
+        int available = Math.min(this.width - 24, this.height - 92);
+        this.viewSize = Math.max(100, available);
+        this.viewX = (this.width - viewSize) / 2;
+        this.viewY = top;
+        this.confirmButton = Button.builder(Component.literal("Confirm guess"), button -> confirmGuess())
+                .bounds(this.width / 2 - 100, viewY + viewSize + 10, 200, 20).build();
+        this.confirmButton.active = pinX != null && !finished;
+        addRenderableWidget(confirmButton);
+        clampCenter();
+    }
+
+    private double pixelsPerBlock() {
+        return (viewSize / (double) map.widthBlocks()) * zoom;
+    }
+
+    private double viewCenterX() { return viewX + viewSize / 2.0; }
+    private double viewCenterY() { return viewY + viewSize / 2.0; }
+
+    private double worldToScreenX(double worldX) {
+        return viewCenterX() + (worldX - centerX) * pixelsPerBlock();
+    }
+
+    private double worldToScreenY(double worldZ) {
+        return viewCenterY() + (worldZ - centerZ) * pixelsPerBlock();
+    }
+
+    private double screenToWorldX(double screenX) {
+        return centerX + (screenX - viewCenterX()) / pixelsPerBlock();
+    }
+
+    private double screenToWorldZ(double screenY) {
+        return centerZ + (screenY - viewCenterY()) / pixelsPerBlock();
+    }
+
+    private boolean insideViewport(double x, double y) {
+        return x >= viewX && x < viewX + viewSize && y >= viewY && y < viewY + viewSize;
+    }
+
+    private void clampCenter() {
+        double halfW = viewSize / (2.0 * pixelsPerBlock());
+        double halfH = viewSize / (2.0 * pixelsPerBlock());
+        double mapCenterX = (map.x1() + map.x2()) / 2.0;
+        double mapCenterZ = (map.z1() + map.z2()) / 2.0;
+        double mapHalfW = map.widthBlocks() / 2.0;
+        double mapHalfD = map.depthBlocks() / 2.0;
+        if (halfW >= mapHalfW) {
+            centerX = mapCenterX;
+        } else {
+            centerX = Math.max(map.x1() + halfW, Math.min(map.x2() - halfW, centerX));
+        }
+        if (halfH >= mapHalfD) {
+            centerZ = mapCenterZ;
+        } else {
+            centerZ = Math.max(map.z1() + halfH, Math.min(map.z2() - halfH, centerZ));
+        }
+    }
+
+    private void panByPixels(double dx, double dy) {
+        double ppb = pixelsPerBlock();
+        centerX -= dx / ppb;
+        centerZ -= dy / ppb;
+        clampCenter();
+    }
+
+    private void confirmGuess() {
+        if (finished || pinX == null || pinZ == null) {
+            return;
+        }
+        GeoGameServer state = GeoSession.currentState(Minecraft.getInstance());
+        boolean timeUp = state == null || state.phase() != GeoGameServer.Phase.PLAYING;
+        finished = true;
+        GeoSession.submitGuessAndShowResult(pinX, pinZ, timeUp);
+    }
+
+    /** Automated-test hook: set a pin exactly as a map click would, without confirming. */
+    public void selftestPlacePin(double worldX, double worldZ) {
+        pinX = Math.max(map.x1(), Math.min(map.x2(), worldX));
+        pinZ = Math.max(map.z1(), Math.min(map.z2(), worldZ));
+        if (confirmButton != null) {
+            confirmButton.active = true;
+        }
+    }
+
+    /** Automated-test hook: same action as pressing Enter / clicking "Confirm guess". */
+    public void selftestConfirm() {
+        confirmGuess();
+    }
+
+    public double zoom() { return zoom; }
+    public double centerX() { return centerX; }
+    public double centerZ() { return centerZ; }
+
+    /** Automated-test hook: exercise zoom/pan math without OS mouse input. */
+    public void selftestZoomAndPan(double scroll, double panX, double panY) {
+        mouseScrolled(viewCenterX(), viewCenterY(), 0.0, scroll);
+        panByPixels(panX, panY);
+    }
+
+    /** Called by GeoSession when the server timer hits 0 while this screen is open. */
+    public void handleTimeUp() {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        GeoSession.submitGuessAndShowResult(pinX, pinZ, true);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (insideViewport(mouseX, mouseY) && scrollY != 0.0) {
+            double worldX = screenToWorldX(mouseX);
+            double worldZ = screenToWorldZ(mouseY);
+            zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * Math.pow(1.25, scrollY)));
+            double ppb = pixelsPerBlock();
+            centerX = worldX - (mouseX - viewCenterX()) / ppb;
+            centerZ = worldZ - (mouseY - viewCenterY()) / ppb;
+            clampCenter();
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (super.mouseClicked(event, doubleClick)) {
+            return true;
+        }
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT && insideViewport(event.x(), event.y())) {
+            dragging = true;
+            dragMoved = false;
+            dragLastX = event.x();
+            dragLastY = event.y();
+            dragStartX = event.x();
+            dragStartY = event.y();
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (dragging && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (!dragMoved && Math.hypot(event.x() - dragStartX, event.y() - dragStartY) > 3.0) {
+                dragMoved = true;
+            }
+            if (dragMoved) {
+                panByPixels(event.x() - dragLastX, event.y() - dragLastY);
+            }
+            dragLastX = event.x();
+            dragLastY = event.y();
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (dragging && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            dragging = false;
+            if (!dragMoved && insideViewport(event.x(), event.y())) {
+                pinX = Math.max(map.x1(), Math.min(map.x2(), screenToWorldX(event.x())));
+                pinZ = Math.max(map.z1(), Math.min(map.z2(), screenToWorldZ(event.y())));
+                if (confirmButton != null) {
+                    confirmButton.active = !finished;
+                }
+            }
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        int key = event.key();
+        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+            confirmGuess();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_M) {
+            onClose();
+            return true;
+        }
+        double step = 40.0;
+        if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_A) {
+            panByPixels(step, 0);
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_RIGHT || key == GLFW.GLFW_KEY_D) {
+            panByPixels(-step, 0);
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_W) {
+            panByPixels(0, step);
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_DOWN || key == GLFW.GLFW_KEY_S) {
+            panByPixels(0, -step);
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        graphics.fill(0, 0, width, height, 0xC0101010);
+        graphics.fill(viewX - 2, viewY - 2, viewX + viewSize + 2, viewY + viewSize + 2, 0xFF303040);
+
+        // Map image clipped to the viewport.
+        graphics.enableScissor(viewX, viewY, viewX + viewSize, viewY + viewSize);
+        graphics.fill(viewX, viewY, viewX + viewSize, viewY + viewSize, 0xFF101014);
+        if (MapTexture.isLoaded()) {
+            int mapLeft = (int) Math.round(worldToScreenX(map.x1()));
+            int mapTop = (int) Math.round(worldToScreenY(map.z1()));
+            int mapW = (int) Math.round(map.widthBlocks() * pixelsPerBlock());
+            int mapH = (int) Math.round(map.depthBlocks() * pixelsPerBlock());
+            graphics.blit(RenderPipelines.GUI_TEXTURED, MapTexture.id(), mapLeft, mapTop, 0.0f, 0.0f,
+                    mapW, mapH, MapTexture.width(), MapTexture.height(), MapTexture.width(), MapTexture.height());
+        }
+
+        // Pin marker.
+        if (pinX != null && pinZ != null) {
+            int px = (int) Math.round(worldToScreenX(pinX));
+            int py = (int) Math.round(worldToScreenY(pinZ));
+            drawMarker(graphics, px, py);
+        }
+        graphics.disableScissor();
+
+        // Header: title + live server timer.
+        graphics.drawString(font, title, viewX, 7, 0xFFFFFF, true);
+        GeoGameServer state = GeoSession.currentState(Minecraft.getInstance());
+        String timerText = "-";
+        if (state != null) {
+            int seconds = state.secondsRemaining();
+            timerText = String.format("Round %d/%d   Time %d:%02d", state.roundIndex() + 1, GeoSession.roundCount(),
+                    seconds / 60, seconds % 60);
+        }
+        graphics.drawString(font, timerText, viewX + viewSize - font.width(timerText), 7, 0xFFFF80, true);
+
+        // Footer: pin coordinates and controls.
+        String pinText = pinX == null
+                ? "Click the map to place a pin   |   Scroll: zoom   Drag: pan"
+                : String.format("Pin at (%.1f, %.1f)   |   Enter: confirm   Esc/M: close", pinX, pinZ);
+        graphics.drawString(font, pinText, viewX, viewY + viewSize + 38, 0xDDDDDD, true);
+        String zoomText = String.format("Zoom %.1fx", zoom);
+        graphics.drawString(font, zoomText, viewX + viewSize - font.width(zoomText), viewY + viewSize + 38, 0xAAAAAA, true);
+
+        super.render(graphics, mouseX, mouseY, partialTick);
+    }
+
+    private static void drawMarker(GuiGraphics graphics, int px, int py) {
+        graphics.fill(px - 4, py - 4, px + 4, py + 4, 0xFFFFFFFF);
+        graphics.fill(px - 3, py - 3, px + 3, py + 3, 0xFFE02020);
+        graphics.fill(px - 1, py - 1, px + 1, py + 1, 0xFFFFFFFF);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}

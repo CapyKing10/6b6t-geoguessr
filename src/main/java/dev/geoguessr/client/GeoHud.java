@@ -23,9 +23,11 @@ public final class GeoHud {
         double distance = Math.min(Scoring.WALK_LIMIT, state.currentDistance());
         String walkLine = String.format("Walked %.1f / %d   (remaining %.1f)", distance, Scoring.WALK_LIMIT,
                 Math.max(0.0, Scoring.WALK_LIMIT - distance));
-        int width = Math.max(mc.font.width(timeLine), mc.font.width(walkLine));
-        graphics.fill(6, 6, 6 + width + 12, 6 + 38, 0x80000000);
+        String hintLine = "Press M to open the guess map";
+        int width = Math.max(mc.font.width(timeLine), Math.max(mc.font.width(walkLine), mc.font.width(hintLine)));
+        graphics.fill(6, 6, 6 + width + 12, 6 + 50, 0x80000000);
         graphics.drawString(mc.font, timeLine, 12, 11, 0xFFFFFF, true);
         graphics.drawString(mc.font, walkLine, 12, 24, 0xFFFF80, true);
+        graphics.drawString(mc.font, hintLine, 12, 37, 0xA0FFA0, true);
     }
 }
