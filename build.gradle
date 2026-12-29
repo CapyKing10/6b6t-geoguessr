@@ -1,0 +1,74 @@
+plugins {
+    id 'fabric-loom' version '1.15.5'
+}
+
+def mcVersion = sc.current.version
+def loaderVersion = property('deps.fabric_loader').toString()
+
+version = "${property('mod.version')}+${mcVersion}"
+group = property('maven_group')
+
+base {
+    archivesName = property('archives_base_name')
+}
+
+repositories {
+    maven {
+        name = 'Fabric'
+        url = 'https://maven.fabricmc.net/'
+    }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVersion}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loaderVersion}"
+
+    // Cutter-side region code lives in core; the mod does not load it at runtime.
+    compileOnly 'org.lz4:lz4-java:1.8.0'
+    testImplementation 'org.lz4:lz4-java:1.8.0'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'minecraft_version', mcVersion
+    inputs.property 'loader_version', loaderVersion
+    filteringCharset = 'UTF-8'
+
+    filesMatching('fabric.mod.json') {
+        expand version: project.version,
+               minecraft_version: mcVersion,
+               loader_version: loaderVersion
+    }
+
+    // The 20-location cut pack is built into the jar from tools/out/pack.
+    def packDir = rootProject.file('tools/out/pack')
+    if (packDir.isDirectory()) {
+        from(packDir) {
+            into 'assets/geoguessr/pack'
+        }
+    }
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+test {
+    failOnNoDiscoveredTests = false
+}

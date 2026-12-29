@@ -1,0 +1,66 @@
+plugins {
+    id 'java'
+}
+
+group = 'dev.geoguessr'
+version = '0.1.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+sourceSets {
+    main {
+        java {
+            srcDir 'src/main/java'
+            srcDir '../src/main/java'
+            include 'dev/geoguessr/tools/**'
+            include 'dev/geoguessr/core/**'
+        }
+    }
+    test {
+        java {
+            srcDir 'src/test/java'
+        }
+    }
+}
+
+dependencies {
+    implementation 'org.lz4:lz4-java:1.8.0'
+    implementation 'com.google.code.gson:gson:2.13.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    failOnNoDiscoveredTests = false
+}
+
+tasks.register('runPostprocess', JavaExec) {
+    group = 'geoguessr'
+    description = 'Overlay the stand-in world highways and validate chunks'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.geoguessr.tools.worldgen.PostprocessMain'
+    workingDir = rootProject.projectDir
+}
+
+tasks.register('runCutter', JavaExec) {
+    group = 'geoguessr'
+    description = 'Cut a Java world into relocated GeoGuessr location zips'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.geoguessr.tools.cutter.CutterMain'
+    workingDir = rootProject.projectDir
+    maxHeapSize = '2g'
+}

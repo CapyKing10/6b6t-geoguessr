@@ -1,0 +1,31 @@
+package dev.geoguessr.client;
+
+import dev.geoguessr.core.Scoring;
+import dev.geoguessr.game.GeoGameServer;
+import dev.geoguessr.game.GeoSession;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+
+/** In-game round HUD: timer, round number and the 100-block walk budget. */
+public final class GeoHud {
+    private GeoHud() {
+    }
+
+    public static void render(GuiGraphics graphics) {
+        Minecraft mc = Minecraft.getInstance();
+        GeoGameServer state = GeoSession.currentState(mc);
+        if (state == null || state.phase() != GeoGameServer.Phase.PLAYING) {
+            return;
+        }
+        int seconds = state.secondsRemaining();
+        String timeLine = String.format("Round %d/%d   Time %d:%02d", state.roundIndex() + 1, GeoSession.roundCount(),
+                seconds / 60, seconds % 60);
+        double distance = Math.min(Scoring.WALK_LIMIT, state.currentDistance());
+        String walkLine = String.format("Walked %.1f / %d   (remaining %.1f)", distance, Scoring.WALK_LIMIT,
+                Math.max(0.0, Scoring.WALK_LIMIT - distance));
+        int width = Math.max(mc.font.width(timeLine), mc.font.width(walkLine));
+        graphics.fill(6, 6, 6 + width + 12, 6 + 38, 0x80000000);
+        graphics.drawString(mc.font, timeLine, 12, 11, 0xFFFFFF, true);
+        graphics.drawString(mc.font, walkLine, 12, 24, 0xFFFF80, true);
+    }
+}
