@@ -31,17 +31,17 @@ public final class FinalResultScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         graphics.fill(width / 2 - 170, 36, width / 2 + 170, height - 36, 0xC0101010);
-        graphics.drawCenteredString(font, title, width / 2, 56, 0xFFFFFF);
+        graphics.drawCenteredString(font, title, width / 2, 56, 0xFFFFFFFF);
         int total = 0;
         int[] scores = GeoSession.roundScores();
         for (int i = 0; i < GeoSession.roundCount(); i++) {
             int score = Math.max(0, scores[i]);
             total += score;
             graphics.drawCenteredString(font, Component.literal("Round " + (i + 1) + ": " + score + " points"),
-                    width / 2, 90 + i * 18, 0xCCCCCC);
+                    width / 2, 90 + i * 18, 0xFFCCCCCC);
         }
         graphics.drawCenteredString(font, Component.literal("Total: " + total + " / " + (GeoSession.roundCount() * 5000)),
-                width / 2, 90 + GeoSession.roundCount() * 18 + 12, 0xFFE080);
+                width / 2, 90 + GeoSession.roundCount() * 18 + 12, 0xFFFFE080);
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 

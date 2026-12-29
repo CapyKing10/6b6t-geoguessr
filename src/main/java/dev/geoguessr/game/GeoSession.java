@@ -38,6 +38,7 @@ public final class GeoSession {
     private static final String TEST_AUTOSTART = "geoguessr.test.autostart";
     private static final String TEST_CLAMP = "geoguessr.test.clamp";
     private static final String TEST_AUTO_PLAY = "geoguessr.test.autoPlay";
+    private static final String TEST_HOLD_MAP = "geoguessr.test.holdMap";
     private static final String TEST_ROUND_SECONDS = "geoguessr.test.roundSeconds";
 
     private static LocationPackSource source;
@@ -53,6 +54,7 @@ public final class GeoSession {
     private static int testTicks;
     private static boolean clampTestDone;
     private static int autoRoundTicks;
+    private static int holdTicks;
     private static net.minecraft.client.gui.screens.Screen autoScreen;
     private static int autoScreenTicks;
     private static boolean autoDone;
@@ -89,6 +91,7 @@ public final class GeoSession {
         clampTestDone = false;
         testTicks = 0;
         autoRoundTicks = 0;
+        holdTicks = 0;
         autoScreen = null;
         autoScreenTicks = 0;
         autoDone = false;
@@ -206,6 +209,13 @@ public final class GeoSession {
         }
         if (System.getProperty(TEST_AUTO_PLAY) != null && state.phase() == GeoGameServer.Phase.PLAYING) {
             runAutoPlay(mc, state);
+        }
+        if (System.getProperty(TEST_HOLD_MAP) != null && state.phase() == GeoGameServer.Phase.PLAYING) {
+            // Visual-test mode: show the HUD first, then leave the guess map open until time runs out.
+            holdTicks++;
+            if (holdTicks == 120) {
+                openGuessMap();
+            }
         }
         if (state.phase() == GeoGameServer.Phase.ROUND_OVER && !resultOpened) {
             if (mc.screen instanceof GuessMapScreen guessMap) {

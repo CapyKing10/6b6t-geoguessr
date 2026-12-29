@@ -37,8 +37,8 @@ public final class GeoHud {
         String hintLine = "Press M to open the guess map";
         int width = Math.max(mc.font.width(timeLine), Math.max(mc.font.width(walkLine), mc.font.width(hintLine)));
         graphics.fill(6, 6, 6 + width + 12, 6 + 50, 0x80000000);
-        graphics.drawString(mc.font, timeLine, 12, 11, 0xFFFFFF, true);
-        graphics.drawString(mc.font, walkLine, 12, 24, 0xFFFF80, true);
-        graphics.drawString(mc.font, hintLine, 12, 37, 0xA0FFA0, true);
+        graphics.drawString(mc.font, timeLine, 12, 11, 0xFFFFFFFF, true);
+        graphics.drawString(mc.font, walkLine, 12, 24, 0xFFFFFF80, true);
+        graphics.drawString(mc.font, hintLine, 12, 37, 0xFFA0FFA0, true);
     }
 }

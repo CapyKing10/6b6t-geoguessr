@@ -36,6 +36,13 @@ loom {
                 vmArg '-Dgeoguessr.test.autoPlay=true'
                 vmArg "-Dgeoguessr.test.roundSeconds=${project.findProperty('geoTestSeconds') ?: '5'}"
             }
+            if (project.hasProperty('geoHold')) {
+                // Visual check: auto-start, show HUD, open map at 6 s, leave it open until timeout.
+                vmArg '-Dgeoguessr.test.autostart=true'
+                vmArg '-Dgeoguessr.test.clamp=true'
+                vmArg '-Dgeoguessr.test.holdMap=true'
+                vmArg "-Dgeoguessr.test.roundSeconds=${project.findProperty('geoTestSeconds') ?: '14'}"
+            }
         }
     }
 }

@@ -80,13 +80,12 @@ public final class GuessMapScreen extends Screen {
 
     @Override
     protected void init() {
-        int top = 26;
-        int available = Math.min(this.width - 24, this.height - 92);
-        this.viewSize = Math.max(100, available);
+        // Two header lines (title + timer), then the map, confirm button and two footer lines.
+        this.viewSize = Math.max(100, Math.min(this.width - 24, this.height - 94));
         this.viewX = (this.width - viewSize) / 2;
-        this.viewY = top;
+        this.viewY = 32;
         this.confirmButton = Button.builder(Component.literal("Confirm guess"), button -> confirmGuess())
-                .bounds(this.width / 2 - 100, viewY + viewSize + 10, 200, 20).build();
+                .bounds(this.width / 2 - 100, viewY + viewSize + 6, 200, 20).build();
         this.confirmButton.active = pinX != null && !finished;
         addRenderableWidget(confirmButton);
         clampCenter();
@@ -313,8 +312,8 @@ public final class GuessMapScreen extends Screen {
         }
         graphics.disableScissor();
 
-        // Header: title + live server timer.
-        graphics.drawString(font, title, viewX, 7, 0xFFFFFF, true);
+        // Header: two centered lines so title and timer never collide on narrow windows.
+        graphics.drawString(font, title, (width - font.width(title)) / 2, 4, 0xFFFFFFFF, true);
         GeoGameServer state = GeoSession.currentState(Minecraft.getInstance());
         String timerText = "-";
         if (state != null) {
@@ -322,15 +321,15 @@ public final class GuessMapScreen extends Screen {
             timerText = String.format("Round %d/%d   Time %d:%02d", state.roundIndex() + 1, GeoSession.roundCount(),
                     seconds / 60, seconds % 60);
         }
-        graphics.drawString(font, timerText, viewX + viewSize - font.width(timerText), 7, 0xFFFF80, true);
+        graphics.drawString(font, timerText, (width - font.width(timerText)) / 2, 16, 0xFFFFFF80, true);
 
-        // Footer: pin coordinates and controls.
-        String pinText = pinX == null
-                ? "Click the map to place a pin   |   Scroll: zoom   Drag: pan"
-                : String.format("Pin at (%.1f, %.1f)   |   Enter: confirm   Esc/M: close", pinX, pinZ);
-        graphics.drawString(font, pinText, viewX, viewY + viewSize + 38, 0xDDDDDD, true);
-        String zoomText = String.format("Zoom %.1fx", zoom);
-        graphics.drawString(font, zoomText, viewX + viewSize - font.width(zoomText), viewY + viewSize + 38, 0xAAAAAA, true);
+        // Footer: two centered lines (pin/zoom, then controls).
+        int footerY = viewY + viewSize + 30;
+        String pinText = pinX == null ? "Click the map to place a pin" : String.format("Pin at (%.1f, %.1f)", pinX, pinZ);
+        String lineOne = String.format("%s   |   Zoom %.1fx", pinText, zoom);
+        graphics.drawString(font, lineOne, (width - font.width(lineOne)) / 2, footerY, 0xFFDDDDDD, true);
+        String lineTwo = "Scroll: zoom   Drag: pan   Enter: confirm   Esc/M: close";
+        graphics.drawString(font, lineTwo, (width - font.width(lineTwo)) / 2, footerY + 12, 0xFFAAAAAA, true);
 
         super.render(graphics, mouseX, mouseY, partialTick);
     }
