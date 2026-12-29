@@ -9,7 +9,9 @@ import dev.geoguessr.client.ui.Theme;
 import dev.geoguessr.core.Scoring;
 import dev.geoguessr.game.GeoSession;
 import dev.geoguessr.game.PackManifest;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -21,6 +23,7 @@ import net.minecraft.client.gui.GuiGraphics;
 
 //~ if >=26.1 'GuiGraphics g' -> 'GuiGraphicsExtractor g' as geo_g
 //~ if >=26.1 'drawString(' -> 'text(' as geo_text
+//~ if >=26.2 'mc.setScreen(' -> 'mc.gui.setScreen(' as geo_setscreen
 //~ if >=26.1 'drawCenteredString(' -> 'centeredText(' as geo_ctext
 //~ if >=26.1 <26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick)' as geo_render
 //~ if >=26.4 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)' -> 'public void extractRenderState(GuiGraphicsExtractor graphics)' as geo_render264
@@ -31,8 +34,11 @@ public final class MainMenuScreen extends Screen {
     private static final int KEY_ENTER = 257;
     private static final int KEY_KP_ENTER = 335;
 
+    private static final String TOGGLE_LABEL = "CUSTOM MENU: ON";
+
     private final long startNanos = System.nanoTime();
     private final PillButton playButton = new PillButton("PLAY", true, GeoSession::startNewGame);
+    private final PillButton menuToggleButton = new PillButton(TOGGLE_LABEL, false, MainMenuScreen::disableCustomMenu);
     private MapWidget backgroundMap;
     private int backgroundW = -1;
     private int backgroundH = -1;
@@ -44,12 +50,27 @@ public final class MainMenuScreen extends Screen {
         ScreenFade.begin();
     }
 
+    private static void disableCustomMenu() {
+        GeoSession.setCustomMenuEnabled(false);
+        Minecraft mc = Minecraft.getInstance();
+        mc.setScreen(new TitleScreen());
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         int w = this.width;
         int h = this.height;
         boolean compact = Theme.isCompact(w, h);
         PackManifest manifest = GeoSession.manifest();
+        double mouseXNow = Theme.mouseX();
+        double mouseYNow = Theme.mouseY();
+
+        // Top-right toggle back to the vanilla title screen.
+        int toggleW = Math.min(w - 16, font.width(TOGGLE_LABEL) + 26);
+        int toggleH = compact ? 18 : 20;
+        menuToggleButton.bounds(w - toggleW - 8, 8, toggleW, toggleH);
+        menuToggleButton.setEnabled(true);
+        menuToggleButton.render(graphics, font, mouseXNow, mouseYNow);
 
         // ---- slowly drifting map background ----
         if (manifest != null && MapTexture.isLoaded()) {
@@ -119,7 +140,7 @@ public final class MainMenuScreen extends Screen {
         int buttonY = Math.max(titleBottom + 46, (int) (h * 0.54));
         playButton.bounds(buttonX, buttonY, buttonW, buttonH);
         playButton.setEnabled(manifest != null);
-        playButton.render(graphics, font, Theme.mouseX(), Theme.mouseY());
+        playButton.render(graphics, font, mouseXNow, mouseYNow);
 
         int best = GeoSession.bestScore();
         String scoreLabel = "BEST SCORE";
@@ -147,6 +168,9 @@ public final class MainMenuScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (menuToggleButton.click(event.x(), event.y())) {
+            return true;
+        }
         if (playButton.click(event.x(), event.y())) {
             return true;
         }

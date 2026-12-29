@@ -57,6 +57,7 @@ public final class GeoSession {
     private static int roundReadyTicks;
     private static int lastWarnSecond = -1;
     private static int bestScoreCache = -1;
+    private static Boolean customMenuEnabled;
     private static LoadingScreen loadingScreen;
     private static long suppressVanillaScreensUntilNanos;
     private static boolean resultOpened;
@@ -99,8 +100,46 @@ public final class GeoSession {
             loading = false;
             awaitingRoundStart = false;
             GeoguessrMod.LOGGER.error("Could not start GeoGuessr game", e);
-            Minecraft.getInstance().setScreen(new MainMenuScreen());
+            openTitleScreen();
         }
+    }
+
+    /** Whether BLOCKGUESSR's own main menu replaces the vanilla title screen. Off by default. */
+    public static boolean customMenuEnabled() {
+        if (customMenuEnabled == null) {
+            boolean value = false;
+            try {
+                Path file = menuSettingFile();
+                if (Files.isRegularFile(file)) {
+                    value = Files.readString(file).trim().equals("1");
+                }
+            } catch (Exception e) {
+                GeoguessrMod.LOGGER.warn("Could not read custom menu setting", e);
+            }
+            customMenuEnabled = value;
+        }
+        return customMenuEnabled;
+    }
+
+    public static void setCustomMenuEnabled(boolean enabled) {
+        customMenuEnabled = enabled;
+        try {
+            Path file = menuSettingFile();
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, enabled ? "1" : "0");
+        } catch (Exception e) {
+            GeoguessrMod.LOGGER.warn("Could not save custom menu setting", e);
+        }
+    }
+
+    private static Path menuSettingFile() {
+        return FabricLoader.getInstance().getGameDir().resolve("config").resolve("geoguessr-menu.txt");
+    }
+
+    /** Opens the configured title screen: vanilla (default) or the custom BLOCKGUESSR menu. */
+    public static void openTitleScreen() {
+        Minecraft mc = Minecraft.getInstance();
+        mc.setScreen(customMenuEnabled() ? new MainMenuScreen() : new TitleScreen());
     }
 
     /** Final-result "Play Again": close the old temp world, then start again at round 1. */
@@ -231,7 +270,7 @@ public final class GeoSession {
                 loading = false;
                 awaitingRoundStart = false;
                 GeoguessrMod.LOGGER.error("Failed to open temp world for {}", location.id(), e);
-                mc.setScreen(new MainMenuScreen());
+                openTitleScreen();
                 return;
             }
         } finally {
@@ -563,7 +602,7 @@ public final class GeoSession {
                     loading = false;
                     awaitingRoundStart = false;
                     GeoguessrMod.LOGGER.error("Could not open next round", e);
-                    mc.setScreen(new MainMenuScreen());
+                    openTitleScreen();
                 }
             });
         } else {
@@ -575,7 +614,7 @@ public final class GeoSession {
     }
 
     public static void leaveToTitle() {
-        closeWorldAnd(() -> Minecraft.getInstance().setScreen(new MainMenuScreen()));
+        closeWorldAnd(GeoSession::openTitleScreen);
     }
 
     private static void closeWorldAnd(Runnable next) {

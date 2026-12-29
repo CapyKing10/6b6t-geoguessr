@@ -247,7 +247,7 @@ public final class RoundResultScreen extends Screen {
                 MapMarkers.drawDashedLine(graphics,
                         guessSx + ux * trim, guessSy + uy * trim,
                         answerSx - ux * trim, answerSy - uy * trim,
-                        lineP, 0xF2FFFFFF, 2.5);
+                        lineP, Theme.CONNECTOR, 2.5);
             }
         }
         mapWidget.end(graphics);

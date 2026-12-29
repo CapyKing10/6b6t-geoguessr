@@ -145,7 +145,7 @@ public final class FinalResultScreen extends Screen {
             double gy = mapWidget.worldToScreenY(guesses[i].z());
             double ax = mapWidget.worldToScreenX(locations[i].answer().x());
             double ay = mapWidget.worldToScreenY(locations[i].answer().z());
-            MapMarkers.drawDashedLine(graphics, gx, gy, ax, ay, 1.0, 0xD9FFFFFF, 1.8);
+            MapMarkers.drawDashedLine(graphics, gx, gy, ax, ay, 1.0, Theme.CONNECTOR, 1.8);
         }
         for (int i = 0; i < GeoSession.roundCount(); i++) {
             double ax = mapWidget.worldToScreenX(locations[i].answer().x());

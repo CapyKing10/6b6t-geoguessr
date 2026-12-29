@@ -58,6 +58,8 @@ public final class Theme {
     public static final int DISABLED_TEXT = 0xFF8790AC;
     public static final int TAG_BG = 0xB3000000;
     public static final int LINE = 0xFFFFFFFF;
+    /** High-visibility dashed connector between a guess and the real spot. */
+    public static final int CONNECTOR = 0xFFFF3B4E;
 
     // Font sizes are fixed in Minecraft; "compact" only changes spacing.
     public static final int LINE_HEIGHT = 9;
