@@ -1,95 +1,106 @@
 package dev.geoguessr.tools.cutter;
 
+import dev.geoguessr.core.MapProjection;
 import dev.geoguessr.core.anvil.RegionFile;
 import dev.geoguessr.core.nbt.Nbt.CompoundTag;
-import dev.geoguessr.core.world.ChunkBlocks;
+import dev.geoguessr.core.world.SurfaceChunk;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** Renders a north-up top-down surface map of the whole map area to map.png. */
+/**
+ * Renders a north-up top-down surface map. Only the chunks containing sampled
+ * pixel columns are parsed, and region files are processed in parallel, so a
+ * 20k x 20k world renders in reasonable time.
+ *
+ * Pixel-to-block rule: pixel (px, py) samples the block at
+ * floor(min + (px + 0.5) * blocks / pixels) on each axis. Image top = min Z
+ * (north), image left = min X (west).
+ */
 final class MapRenderer {
     private static final int VOID_COLOR = 0x101014;
+    private static final int ERROR_COLOR = 0xFF00FF;
 
     private MapRenderer() {
     }
 
-    static void render(WorldSource world, int x1, int z1, int x2, int z2, int size, Path output) throws IOException {
+    static void render(WorldSource world, int x1, int z1, int x2, int z2, int size, int supersample, Path output) throws IOException {
+        final int ss = Math.max(1, Math.min(4, supersample));
         int widthBlocks = x2 - x1;
         int depthBlocks = z2 - z1;
         int widthPx = size;
         int heightPx = Math.max(1, (int) Math.round((double) size * depthBlocks / widthBlocks));
+        MapProjection projection = new MapProjection(x1, z1, x2, z2, widthPx, heightPx);
         int[] colors = new int[widthPx * heightPx];
         int[] heights = new int[widthPx * heightPx];
         java.util.Arrays.fill(colors, VOID_COLOR);
         java.util.Arrays.fill(heights, Short.MIN_VALUE);
+        java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger> nameCounts =
+                new java.util.concurrent.ConcurrentHashMap<>();
 
-        for (int[] regionCoord : world.regionCoords()) {
-            RegionFile region = world.region(regionCoord[0], regionCoord[1]);
-            if (region == null) {
-                continue;
-            }
-            for (Map.Entry<Integer, RegionFile.Chunk> entry : region.chunks().entrySet()) {
-                int localX = entry.getKey() & 31;
-                int localZ = entry.getKey() >> 5;
-                int chunkX = region.regionX() * 32 + localX;
-                int chunkZ = region.regionZ() * 32 + localZ;
-                int chunkMinX = chunkX * 16;
-                int chunkMinZ = chunkZ * 16;
-                if (chunkMinX + 15 < x1 || chunkMinX >= x2 || chunkMinZ + 15 < z1 || chunkMinZ >= z2) {
-                    continue;
-                }
-                CompoundTag chunk = region.readNbt(localX, localZ);
-                if (chunk == null) {
-                    continue;
-                }
-                ChunkBlocks blocks = new ChunkBlocks(chunk);
-                int minY = blocks.minY();
-                int[] columnColor = new int[256];
-                int[] columnHeight = new int[256];
-                for (int lz = 0; lz < 16; lz++) {
-                    for (int lx = 0; lx < 16; lx++) {
-                        int top = blocks.highestBlockY(lx, lz);
-                        int index = lz * 16 + lx;
-                        if (top < minY) {
-                            columnColor[index] = VOID_COLOR;
-                            columnHeight[index] = Short.MIN_VALUE;
-                        } else {
-                            String name = blocks.getLocalBlock(lx, top, lz);
-                            columnColor[index] = colorFor(name);
-                            columnHeight[index] = top;
-                        }
+        List<int[]> regionCoords = world.regionCoords().stream()
+                .filter(rc -> {
+                    int minX = rc[0] * 512;
+                    int minZ = rc[1] * 512;
+                    return minX < x2 && minX + 512 > x1 && minZ < z2 && minZ + 512 > z1;
+                })
+                .toList();
+
+        int threads = Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() - 1));
+        ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "geo-map-render");
+            t.setDaemon(true);
+            return t;
+        });
+        AtomicInteger done = new AtomicInteger();
+        AtomicInteger errors = new AtomicInteger();
+        List<Future<?>> futures = new java.util.ArrayList<>();
+        long start = System.currentTimeMillis();
+        for (int[] rc : regionCoords) {
+            int rx = rc[0];
+            int rz = rc[1];
+            futures.add(pool.submit(() -> {
+                try {
+                    renderRegion(world, rx, rz, x1, z1, x2, z2, widthPx, heightPx, widthBlocks, depthBlocks, ss, projection, colors, heights, nameCounts);
+                } catch (Throwable t) {
+                    if (errors.incrementAndGet() <= 3) {
+                        System.err.println("[cutter] map region r." + rx + "." + rz + " failed: " + t);
+                    }
+                } finally {
+                    int d = done.incrementAndGet();
+                    if (d % 200 == 0 || d == regionCoords.size()) {
+                        System.out.println("[cutter] map regions " + d + "/" + regionCoords.size() + " ("
+                                + (System.currentTimeMillis() - start) + " ms, errors=" + errors.get() + ")");
                     }
                 }
-                // Pixel centers sample the block at floor((p + 0.5) * blocks / pixels), so the
-                // pixel range owned by [min, max) is ceil(min*pixels/blocks - 0.5) .. ceil(max*... - 0.5).
-                int px0 = clamp((int) Math.ceil((chunkMinX - x1) * (double) widthPx / widthBlocks - 0.5), 0, widthPx);
-                int px1 = clamp((int) Math.ceil((chunkMinX + 16 - x1) * (double) widthPx / widthBlocks - 0.5), 0, widthPx);
-                int py0 = clamp((int) Math.ceil((chunkMinZ - z1) * (double) heightPx / depthBlocks - 0.5), 0, heightPx);
-                int py1 = clamp((int) Math.ceil((chunkMinZ + 16 - z1) * (double) heightPx / depthBlocks - 0.5), 0, heightPx);
-                for (int py = py0; py < py1; py++) {
-                    int bz = z1 + (int) Math.floor((py + 0.5) * depthBlocks / heightPx);
-                    int lz = bz - chunkMinZ;
-                    if (lz < 0 || lz > 15) {
-                        continue;
-                    }
-                    for (int px = px0; px < px1; px++) {
-                        int bx = x1 + (int) Math.floor((px + 0.5) * widthBlocks / widthPx);
-                        int lx = bx - chunkMinX;
-                        if (lx < 0 || lx > 15) {
-                            continue;
-                        }
-                        int index = lz * 16 + lx;
-                        colors[py * widthPx + px] = columnColor[index];
-                        heights[py * widthPx + px] = columnHeight[index];
-                    }
-                }
+            }));
+        }
+        pool.shutdown();
+        for (Future<?> future : futures) {
+            try {
+                future.get();
+            } catch (Exception e) {
+                throw new IOException("Map render failed", e);
             }
         }
+        if (errors.get() > 0) {
+            throw new IOException("Map render had " + errors.get() + " failed region(s)");
+        }
+        String topSurfaces = nameCounts.entrySet().stream()
+                .sorted((a, b) -> Integer.compare(b.getValue().get(), a.getValue().get()))
+                .limit(20)
+                .map(e -> e.getKey().replace("minecraft:", "") + "=" + e.getValue().get())
+                .collect(java.util.stream.Collectors.joining(", "));
+        System.out.println("[cutter] top selected surfaces: " + topSurfaces);
 
         BufferedImage image = new BufferedImage(widthPx, heightPx, BufferedImage.TYPE_INT_RGB);
         for (int py = 0; py < heightPx; py++) {
@@ -101,40 +112,186 @@ final class MapRenderer {
                     image.setRGB(px, py, VOID_COLOR);
                     continue;
                 }
-                int prevHeight = height;
-                int prevColor = color;
+                double shade = 1.0;
                 if (px > 0 && py > 0) {
                     int prev = (py - 1) * widthPx + (px - 1);
-                    if (heights[prev] != Short.MIN_VALUE) {
-                        prevHeight = heights[prev];
-                        prevColor = colors[prev];
+                    int prevHeight = heights[prev];
+                    if (prevHeight != Short.MIN_VALUE && height != prevHeight) {
+                        shade = 1.0 + (height - prevHeight) * 0.035;
+                        shade = Math.max(0.72, Math.min(1.30, shade));
                     }
                 }
-                double shade = 1.0;
-                if (height != prevHeight) {
-                    shade = 1.0 + (height - prevHeight) * 0.035;
-                    shade = Math.max(0.72, Math.min(1.30, shade));
+                if (shade == 1.0) {
+                    image.setRGB(px, py, color);
+                } else {
+                    int r = clamp255((int) Math.round(((color >> 16) & 0xFF) * shade));
+                    int g = clamp255((int) Math.round(((color >> 8) & 0xFF) * shade));
+                    int b = clamp255((int) Math.round((color & 0xFF) * shade));
+                    image.setRGB(px, py, (r << 16) | (g << 8) | b);
                 }
-                int r = (int) Math.round(((color >> 16) & 0xFF) * shade);
-                int g = (int) Math.round(((color >> 8) & 0xFF) * shade);
-                int b = (int) Math.round((color & 0xFF) * shade);
-                if (prevColor == color && height == prevHeight) {
-                    r = (color >> 16) & 0xFF;
-                    g = (color >> 8) & 0xFF;
-                    b = color & 0xFF;
-                }
-                r = Math.max(0, Math.min(255, r));
-                g = Math.max(0, Math.min(255, g));
-                b = Math.max(0, Math.min(255, b));
-                image.setRGB(px, py, (r << 16) | (g << 8) | b);
             }
         }
         Files.createDirectories(output.toAbsolutePath().getParent());
         ImageIO.write(image, "png", output.toFile());
     }
 
+    private static void renderRegion(WorldSource world, int rx, int rz, int x1, int z1, int x2, int z2,
+                                     int widthPx, int heightPx, int widthBlocks, int depthBlocks, int ss,
+                                     MapProjection projection, int[] colors, int[] heights,
+                                     java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger> nameCounts) throws IOException {
+        Path path = world.regionPath(rx, rz);
+        if (path == null) {
+            return;
+        }
+        int regMinX = rx * 512;
+        int regMinZ = rz * 512;
+        int minX = Math.max(x1, regMinX);
+        int maxX = Math.min(x2, regMinX + 512);
+        int minZ = Math.max(z1, regMinZ);
+        int maxZ = Math.min(z2, regMinZ + 512);
+        if (minX >= maxX || minZ >= maxZ) {
+            return;
+        }
+        int px0 = clamp((int) Math.ceil((minX - x1) * (double) widthPx / widthBlocks - 0.5), 0, widthPx);
+        int px1 = clamp((int) Math.ceil((maxX - x1) * (double) widthPx / widthBlocks - 0.5), 0, widthPx);
+        int py0 = clamp((int) Math.ceil((minZ - z1) * (double) heightPx / depthBlocks - 0.5), 0, heightPx);
+        int py1 = clamp((int) Math.ceil((maxZ - z1) * (double) heightPx / depthBlocks - 0.5), 0, heightPx);
+        if (px0 >= px1 || py0 >= py1) {
+            return;
+        }
+        RegionFile region = RegionFile.read(path);
+        // Small LRU per worker: consecutive pixel rows revisit the same chunks,
+        // so this avoids decompressing/parsing each chunk multiple times.
+        LinkedHashMap<Long, SurfaceChunk> chunkCache = new LinkedHashMap<>(128, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(java.util.Map.Entry<Long, SurfaceChunk> eldest) {
+                return size() > 128;
+            }
+        };
+        int baseChunkX = rx * 32;
+        int baseChunkZ = rz * 32;
+        int maxSamples = ss * ss;
+        int[] sampleColor = new int[maxSamples];
+        int[] sampleHeight = new int[maxSamples];
+        int[] sampleClass = new int[maxSamples];
+        int[] samplePrio = new int[maxSamples];
+        String[] sampleName = new String[maxSamples];
+        for (int py = py0; py < py1; py++) {
+            for (int px = px0; px < px1; px++) {
+                int n = 0;
+                for (int sy = 0; sy < ss; sy++) {
+                    int bz = projection.sampleBlockZ(py, (sy + 0.5) / ss);
+                    int cz = Math.floorDiv(bz, 16);
+                    int scz = cz - baseChunkZ;
+                    if (scz < 0 || scz > 31) {
+                        continue;
+                    }
+                    int localZ = bz & 15;
+                    for (int sx = 0; sx < ss; sx++) {
+                        int bx = projection.sampleBlockX(px, (sx + 0.5) / ss);
+                        int cx = Math.floorDiv(bx, 16);
+                        int scx = cx - baseChunkX;
+                        if (scx < 0 || scx > 31) {
+                            continue;
+                        }
+                        long key = RegionFile.key(cx, cz);
+                        SurfaceChunk surface;
+                        if (chunkCache.containsKey(key)) {
+                            surface = chunkCache.get(key);
+                        } else {
+                            CompoundTag nbt = region.readNbt(scx, scz);
+                            surface = nbt == null ? null : new SurfaceChunk(nbt);
+                            chunkCache.put(key, surface);
+                        }
+                        if (surface == null) {
+                            continue;
+                        }
+                        int localX = bx & 15;
+                        int top = surface.highestY(localX, localZ);
+                        if (top < surface.minY()) {
+                            continue;
+                        }
+                        String name = surface.blockAt(localX, top, localZ);
+                        sampleColor[n] = colorFor(name);
+                        sampleHeight[n] = top;
+                        sampleName[n] = name;
+                        sampleClass[n] = isWaterLike(name) ? 0 : 1;
+                        samplePrio[n] = isLandmarkBlock(name) ? 3 : sampleClass[n];
+                        n++;
+                    }
+                }
+                if (n == 0) {
+                    continue;
+                }
+                int pick = -1;
+                // Landmarks (obsidian, lava, builds, coloured blocks) win even if only one sub-sample sees them.
+                for (int i = 0; i < n; i++) {
+                    if (samplePrio[i] >= 3) {
+                        pick = i;
+                        break;
+                    }
+                }
+                if (pick < 0) {
+                    int water = 0;
+                    for (int i = 0; i < n; i++) {
+                        if (sampleClass[i] == 0) {
+                            water++;
+                        }
+                    }
+                    int land = n - water;
+                    int want = land >= water ? 1 : 0;
+                    for (int i = 0; i < n; i++) {
+                        if (sampleClass[i] == want) {
+                            pick = i;
+                            break;
+                        }
+                    }
+                    if (pick < 0) {
+                        pick = 0;
+                    }
+                }
+                int index = py * widthPx + px;
+                colors[index] = sampleColor[pick];
+                heights[index] = sampleHeight[pick];
+                nameCounts.computeIfAbsent(sampleName[pick], k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
+            }
+        }
+    }
+
+    private static boolean isWaterLike(String blockName) {
+        String name = blockName.contains(":") ? blockName.substring(blockName.indexOf(':') + 1) : blockName;
+        return name.equals("water") || name.equals("bubble_column") || name.contains("ice");
+    }
+
+    /** Blocks that stand out on the map and should survive downsampling even when only a few blocks wide. */
+    static boolean isLandmarkBlock(String blockName) {
+        String name = blockName.contains(":") ? blockName.substring(blockName.indexOf(':') + 1) : blockName;
+        if (name.equals("obsidian") || name.equals("crying_obsidian") || name.contains("lava")
+                || name.equals("netherrack") || name.equals("magma_block") || name.equals("glowstone")) {
+            return true;
+        }
+        String[] parts = {"planks", "log", "wood", "stem", "hyphae", "cobblestone", "stone_bricks", "bricks",
+                "concrete", "terracotta", "wool", "carpet", "glass", "prismarine", "quartz", "purpur",
+                "copper", "iron_block", "gold_block", "diamond_block", "emerald_block", "bookshelf",
+                "crafting_table", "furnace", "chest", "barrel", "scaffolding", "rail", "ladder", "torch",
+                "lantern", "hay_block", "dried_kelp", "honey", "slime", "target", "beacon", "sea_lantern",
+                "shroomlight", "dirt_path", "farmland", "sandstone", "smooth_stone", "polished", "chiseled",
+                "cut_", "mossy", "cracked", "redstone", "hopper", "anvil", "enchanting", "brewing", "cauldron",
+                "bone_block", "deepslate_tiles", "deepslate_bricks", "tuff_bricks", "mud_bricks", "packed_mud"};
+        for (String part : parts) {
+            if (name.contains(part)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private static int clamp255(int value) {
+        return Math.max(0, Math.min(255, value));
     }
 
     static int colorFor(String blockName) {
@@ -180,7 +337,6 @@ final class MapRenderer {
                 || name.contains("daisy") || name.contains("cornflower") || name.contains("sunflower")) return 0xB88A3E;
         if (name.contains("coral")) return 0xE06A7A;
         if (name.equals("air") || name.contains("cave_air") || name.contains("void_air")) return VOID_COLOR;
-        // Stable fallback for less common blocks.
         int hash = name.hashCode();
         int r = 96 + ((hash >> 16) & 0x3F);
         int g = 90 + ((hash >> 8) & 0x3F);
@@ -235,7 +391,6 @@ final class MapRenderer {
     }
 
     private static int woolColor(String name) {
-        // Wool is close enough to concrete colours for a map; lighten slightly.
         int base = concreteColor(name);
         int r = Math.min(255, ((base >> 16) & 0xFF) + 20);
         int g = Math.min(255, ((base >> 8) & 0xFF) + 20);
