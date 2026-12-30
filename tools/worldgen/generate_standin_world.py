@@ -28,7 +28,17 @@ MC_VERSION = "1.21.11"
 MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SERVER_DIR = ROOT / "tools" / "out" / "server-1.21.11"
-DEFAULT_JAVA = Path(r"C:\Program Files\Eclipse Adoptium\jdk-21.0.9.10-hotspot\bin\java.exe")
+
+
+def default_java() -> Path:
+    """Prefer JAVA_HOME (Java 21+) and fall back to java on PATH."""
+    home = os.environ.get("JAVA_HOME")
+    if home:
+        candidate = Path(home) / "bin" / ("java.exe" if os.name == "nt" else "java")
+        if candidate.exists():
+            return candidate
+    found = shutil.which("java")
+    return Path(found) if found else Path("java")
 
 
 def download(url: str, target: Path) -> None:
@@ -129,7 +139,7 @@ def main() -> int:
     parser.add_argument("--map-z1", type=int, default=-1000)
     parser.add_argument("--map-x2", type=int, default=1000)
     parser.add_argument("--map-z2", type=int, default=1000)
-    parser.add_argument("--java", type=Path, default=DEFAULT_JAVA if DEFAULT_JAVA.exists() else Path("java"))
+    parser.add_argument("--java", type=Path, default=default_java())
     parser.add_argument("--skip-highways", action="store_true")
     parser.add_argument("--skip-server", action="store_true", help="reuse an already generated world and only post-process")
     args = parser.parse_args()

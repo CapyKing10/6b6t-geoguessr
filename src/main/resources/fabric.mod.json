@@ -3,9 +3,10 @@
   "id": "geoguessr",
   "version": "${version}",
   "name": "6b6t GeoGuessr",
-  "description": "A GeoGuessr game inside Minecraft.",
-  "authors": ["6b6t"],
+  "description": "BLOCKGUESSR: a GeoGuessr-style guessing game inside Minecraft, played on 100 unique locations cut from the 6b6t spawn world.",
+  "authors": ["BLOCKGUESSR contributors"],
   "license": "MIT",
+  "icon": "assets/geoguessr/icon.png",
   "environment": "client",
   "mixins": ["geoguessr.client.mixins.json"${extra_mixins}],
   "entrypoints": {
