@@ -82,8 +82,8 @@ Distance is horizontal only. Maximum game score: **25,000**.
 
 ## Supported versions
 
-- **Runtime-verified:** 1.21.11, 26.1.2, 26.3, 26.4.1
-- **Compiled, unit-tested and built:** 26.1, 26.1.1, 26.2, 26.4
+- **Compiled, unit-tested and built with the 100-location pack:** all 8 nodes — `1.21.11`, `26.1`, `26.1.1`, `26.1.2`, `26.2`, `26.3`, `26.4`, `26.4.1`.
+- **Runtime-verified:** 1.21.11 with the full automated selftest. Earlier revisions also passed the selftest on 26.1.2, 26.3 and 26.4.1; modern nodes have not been re-playtested since the UI redesign.
 
 The full matrix is `1.21.11`, `26.1`, `26.1.1`, `26.1.2`, `26.2`, `26.3`, `26.4`, `26.4.1` (Fabric Loader 0.20.1, Loom 1.20.2, Gradle 9.9.4, Stonecutter 0.10.2).
 

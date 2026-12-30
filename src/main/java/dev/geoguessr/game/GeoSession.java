@@ -32,6 +32,8 @@ import java.util.zip.ZipInputStream;
 //~ if >=26.2 'mc.setScreen(' -> 'mc.gui.setScreen(' as geo_setscreen
 //~ if >=26.2 'Minecraft.getInstance().setScreen(' -> 'Minecraft.getInstance().gui.setScreen(' as geo_setscreen2
 //~ if >=26.2 'mc.getOverlay()' -> 'mc.gui.overlay()' as geo_overlay
+//~ if >=26.1 'pos.x + dx' -> 'pos.x() + dx' as geo_chunkposx
+//~ if >=26.1 'pos.z + dz' -> 'pos.z() + dz' as geo_chunkposz
 
 /**
  * Client-side game flow: chooses rounds, extracts bundled location zips into

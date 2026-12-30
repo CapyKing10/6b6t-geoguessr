@@ -18,6 +18,7 @@ import net.minecraft.client.gui.GuiGraphics;
 //~ if >=26.1 'GuiGraphics g' -> 'GuiGraphicsExtractor g' as geo_g
 //~ if >=26.1 'drawString(' -> 'text(' as geo_text
 //~ if >=26.1 'drawCenteredString(' -> 'centeredText(' as geo_ctext
+//~ if >=26.2 'mc.screen' -> 'mc.gui.screen()' as geo_screen
 
 /**
  * In-game HUD: rounded top bar (round + total score, pulsing red timer in the
