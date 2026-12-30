@@ -1,5 +1,9 @@
 # BLOCKGUESSR — 6b6t GeoGuessr
 
+> ## ⚠️ DISCLAIMER ⚠️
+> The **entirety** of this codebase was made by deepseek v4.1 flash as you can probably tell.
+> I made this to experiment with the capabilities of AI, and i didn't see a better way to do it then to have it create an idea i've had for a long time.
+
 A GeoGuessr-style guessing game for **Minecraft: Java Edition** (Fabric), built around the 6b6t spawn world.
 
 You are dropped into a relocated slice of the 6b6t spawn map with no coordinates, no player marker and only **100 blocks** of walking room. Explore the terrain, open the in-game world map, and place your pin where you think you are. Five rounds, 90 seconds each, up to **25,000 points** — then see every guess and real spot drawn on the final map.
