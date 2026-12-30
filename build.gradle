@@ -11,13 +11,16 @@ def loaderVersion = property('deps.fabric_loader').toString()
 def javaVersion = modern ? 25 : 21
 def mixinCompat = modern ? 'JAVA_25' : 'JAVA_21'
 def latestApi = sc.eval(mcVersion, '>=26.4')
-// 26.3 moved HUD extraction from Gui.render to Hud.extractRenderState; GuiMixin no longer applies there.
-def hudApi = sc.eval(mcVersion, '>=26.3')
+// 26.2 moved HUD extraction from Gui to Hud.extractRenderState(GuiGraphicsExtractor, DeltaTracker);
+// GuiMixin no longer applies there and HudMixin takes over.
+def hudApi = sc.eval(mcVersion, '>=26.2')
 def extraMixins = hudApi ? ', "geoguessr.modern.mixins.json"' : ''
 def guiMixinEntry = hudApi ? '' : ', "GuiMixin"'
 def minecraftConstraint = modern ? '>=26.1 <26.5' : "~${mcVersion}"
-// HudMixin only exists on versions that extract the HUD through Hud (26.3+).
+// HudMixin is used on 26.2+, where the HUD is extracted through Hud.
 stonecutter.files.disable(!hudApi, 'dev/geoguessr/mixin/HudMixin.java')
+// GuiMixin is only valid on 26.1.x, where Gui.extractRenderState still receives a GuiGraphicsExtractor.
+stonecutter.files.disable(hudApi, 'dev/geoguessr/mixin/GuiMixin.java')
 
 version = "${property('mod.version')}+${mcVersion}"
 group = property('maven_group')
