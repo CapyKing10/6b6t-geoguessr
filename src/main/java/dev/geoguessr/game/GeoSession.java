@@ -49,6 +49,8 @@ public final class GeoSession {
 
     private static LocationPackSource source;
     private static PackManifest manifest;
+    private static List<PackManifest.LocationEntry> roundLocations = List.of();
+    private static final java.util.Set<String> previousRoundIds = new java.util.HashSet<>();
     private static int roundIndex;
     private static final int[] roundScores = new int[Scoring.ROUNDS];
     private static final GeoGameServer.GuessResult[] roundGuesses = new GeoGameServer.GuessResult[Scoring.ROUNDS];
@@ -82,8 +84,17 @@ public final class GeoSession {
 
     /** Called from the main-menu Play button. */
     public static void startNewGame() {
-        if (loading || currentSessionDir != null) {
+        if (loading) {
             return;
+        }
+        if (currentSessionDir != null) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null || awaitingRoundStart) {
+                return; // a round is still active
+            }
+            // The player quit an earlier round through the vanilla pause menu, which left the
+            // session pointers behind. Clean that abandoned world up and let Play start fresh.
+            abandonCurrentSession();
         }
         launchNewGame();
     }
@@ -92,6 +103,7 @@ public final class GeoSession {
         try {
             source = new BundledPackSource();
             manifest = source.manifest();
+            chooseRoundLocations();
             roundIndex = 0;
             java.util.Arrays.fill(roundScores, -1);
             java.util.Arrays.fill(roundGuesses, null);
@@ -102,6 +114,48 @@ public final class GeoSession {
             GeoguessrMod.LOGGER.error("Could not start GeoGuessr game", e);
             openTitleScreen();
         }
+    }
+
+    /** Picks five distinct locations for one game, avoiding the previous game's five when possible. */
+    private static void chooseRoundLocations() {
+        List<PackManifest.LocationEntry> all = new java.util.ArrayList<>(manifest.locations());
+        if (all.isEmpty()) {
+            roundLocations = List.of();
+            return;
+        }
+        int need = Math.min(Scoring.ROUNDS, all.size());
+        List<PackManifest.LocationEntry> fresh = new java.util.ArrayList<>();
+        for (PackManifest.LocationEntry entry : all) {
+            if (!previousRoundIds.contains(entry.id())) {
+                fresh.add(entry);
+            }
+        }
+        List<PackManifest.LocationEntry> pool = fresh.size() >= need ? fresh : all;
+        java.util.Collections.shuffle(pool, java.util.concurrent.ThreadLocalRandom.current());
+        List<PackManifest.LocationEntry> chosen = List.copyOf(pool.subList(0, need));
+        previousRoundIds.clear();
+        StringBuilder ids = new StringBuilder();
+        for (PackManifest.LocationEntry entry : chosen) {
+            previousRoundIds.add(entry.id());
+            if (ids.length() > 0) {
+                ids.append(", ");
+            }
+            ids.append(entry.id());
+        }
+        roundLocations = chosen;
+        GeoguessrMod.LOGGER.info("Selected round locations: {}", ids);
+    }
+
+    private static void abandonCurrentSession() {
+        Path old = currentSessionDir;
+        currentSessionDir = null;
+        awaitingRoundStart = false;
+        loading = false;
+        loadingScreen = null;
+        resultOpened = false;
+        GeoGameServer.clearPending();
+        deleteRecursively(old);
+        GeoguessrMod.LOGGER.info("Cleaned up abandoned GeoGuessr session {}", old == null ? "none" : old.getFileName());
     }
 
     /** Whether BLOCKGUESSR's own main menu replaces the vanilla title screen. Off by default. */
@@ -222,7 +276,7 @@ public final class GeoSession {
         autoScreen = null;
         autoScreenTicks = 0;
         autoDone = false;
-        PackManifest.LocationEntry location = manifest.locations().get(roundIndex);
+        PackManifest.LocationEntry location = roundLocations.get(roundIndex);
         Path sessionRoot = tempRoot();
         Path savesRoot = mc.gameDirectory.toPath().resolve("saves").toAbsolutePath().normalize();
         Path sessionDir = sessionRoot.resolve(UUID.randomUUID().toString()).normalize();
@@ -306,6 +360,10 @@ public final class GeoSession {
         if (!initializedOnClient) {
             initializedOnClient = true;
             cleanupStaleTemp();
+        }
+        if (currentSessionDir != null && !loading && !awaitingRoundStart && mc.level == null
+                && (mc.screen instanceof TitleScreen || mc.screen instanceof MainMenuScreen)) {
+            abandonCurrentSession();
         }
         if (System.getProperty(TEST_AUTOSTART) != null && !autostartTried && currentSessionDir == null && !loading
                 && mc.level == null) {
@@ -440,7 +498,7 @@ public final class GeoSession {
     /** Gated by -Dgeoguessr.test.autoPlay: drives all five rounds through the real screens/server. */
     private static void runAutoPlay(Minecraft mc, GeoGameServer state) {
         autoRoundTicks++;
-        PackManifest.LocationEntry entry = manifest.locations().get(roundIndex);
+        PackManifest.LocationEntry entry = roundLocations.get(roundIndex);
         double ax = entry.answer().x();
         double az = entry.answer().z();
         switch (roundIndex) {
@@ -582,7 +640,7 @@ public final class GeoSession {
         GeoguessrMod.LOGGER.info("FLOW opening round result screen for round {}: guess={} score={}",
                 roundIndex + 1, guess == null ? "none" : "(" + String.format("%.1f", guess.x()) + "," + String.format("%.1f", guess.z()) + ")",
                 roundScores[roundIndex]);
-        mc.setScreen(new RoundResultScreen(roundIndex, manifest.locations().get(roundIndex), guess));
+        mc.setScreen(new RoundResultScreen(roundIndex, roundLocations.get(roundIndex), guess));
     }
 
     public static GeoGameServer currentState(Minecraft mc) {
@@ -592,7 +650,7 @@ public final class GeoSession {
     /** RoundResultScreen "Next round" (or "Final results" on the last round). */
     public static void continueAfterResult() {
         Minecraft mc = Minecraft.getInstance();
-        if (roundIndex + 1 < Math.min(Scoring.ROUNDS, manifest.locations().size())) {
+        if (roundIndex + 1 < roundCount()) {
             int next = roundIndex + 1;
             closeWorldAnd(() -> {
                 roundIndex = next;
@@ -675,7 +733,8 @@ public final class GeoSession {
     public static LocationPackSource source() { return source; }
     public static PackManifest manifest() { return manifest; }
     public static int roundIndex() { return roundIndex; }
-    public static int roundCount() { return manifest == null ? 0 : Math.min(Scoring.ROUNDS, manifest.locations().size()); }
+    public static List<PackManifest.LocationEntry> roundLocations() { return roundLocations; }
+    public static int roundCount() { return roundLocations.isEmpty() ? (manifest == null ? 0 : Math.min(Scoring.ROUNDS, manifest.locations().size())) : roundLocations.size(); }
     public static int[] roundScores() { return roundScores; }
     public static GeoGameServer.GuessResult[] roundGuesses() { return roundGuesses; }
     public static boolean isLoading() { return loading; }

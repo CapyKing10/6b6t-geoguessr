@@ -52,7 +52,7 @@ public final class FinalResultScreen extends Screen {
     }
 
     private void fitAllPoints() {
-        PackManifest.LocationEntry[] locations = GeoSession.manifest().locations().toArray(new PackManifest.LocationEntry[0]);
+        PackManifest.LocationEntry[] locations = GeoSession.roundLocations().toArray(new PackManifest.LocationEntry[0]);
         GeoGameServer.GuessResult[] guesses = GeoSession.roundGuesses();
         double minX = Double.POSITIVE_INFINITY;
         double minZ = Double.POSITIVE_INFINITY;
@@ -130,7 +130,7 @@ public final class FinalResultScreen extends Screen {
             mapWidget.layout(mapX, mapY, mapW, mapH);
         }
 
-        PackManifest.LocationEntry[] locations = GeoSession.manifest().locations().toArray(new PackManifest.LocationEntry[0]);
+        PackManifest.LocationEntry[] locations = GeoSession.roundLocations().toArray(new PackManifest.LocationEntry[0]);
         GeoGameServer.GuessResult[] guesses = GeoSession.roundGuesses();
         double markerScale = Theme.clamp(Math.min(mapW, mapH) / 220.0, 0.70, 1.05);
         double badgeRadius = Math.max(6.0, 8.0 * markerScale);

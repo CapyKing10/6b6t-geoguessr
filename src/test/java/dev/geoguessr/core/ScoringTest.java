@@ -15,19 +15,22 @@ class ScoringTest {
     }
 
     @Test
-    void scaleIs1500AtReferenceWidthAndScalesLinearly() {
-        assertEquals(1500.0, Scoring.scale(10000), 1e-9);
-        assertEquals(300.0, Scoring.scale(2000), 1e-9);
-        assertEquals(750.0, Scoring.scale(5000), 1e-9);
+    void scaleIs3000AtReferenceWidthAndScalesLinearly() {
+        assertEquals(3000.0, Scoring.scale(10000), 1e-9);
+        assertEquals(600.0, Scoring.scale(2000), 1e-9);
+        assertEquals(1500.0, Scoring.scale(5000), 1e-9);
+        assertEquals(6144.0, Scoring.scale(20480), 1e-9);
     }
 
     @Test
     void formulaMatchesReferenceExample() {
         // 5000 * exp(-1) = 1839.397...
-        assertEquals(1839, Scoring.roundScore(1500, 10000));
-        assertEquals(1839, Scoring.roundScore(300, 2000));
-        assertEquals(1839, Scoring.roundScore(750, 5000));
-        assertEquals(3033, Scoring.roundScore(750, 10000));
+        assertEquals(1839, Scoring.roundScore(3000, 10000));
+        assertEquals(1839, Scoring.roundScore(600, 2000));
+        assertEquals(1839, Scoring.roundScore(1500, 5000));
+        assertEquals(3033, Scoring.roundScore(1500, 10000));
+        // Real 20480-wide map: 10,000 blocks away still earns ~982 points.
+        assertEquals(982, Scoring.roundScore(10000, 20480));
     }
 
     @Test

@@ -7,7 +7,7 @@ public final class Scoring {
     public static final int WALK_LIMIT = 100;
     public static final int MAX_ROUND_SCORE = 5000;
     public static final double REFERENCE_MAP_WIDTH = 10000.0;
-    public static final double REFERENCE_SCALE = 1500.0;
+    public static final double REFERENCE_SCALE = 3000.0;
 
     private Scoring() {
     }
